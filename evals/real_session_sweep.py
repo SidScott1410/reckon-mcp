@@ -24,6 +24,24 @@ from reckon_mcp import hooks  # noqa: E402
 from reckon_mcp.ledger import audit_file, parse_transcript  # noqa: E402
 
 
+def worst_case_shadow() -> None:
+    """Replays never run anything. A shadow run is scored as the worst case for false positives instead:
+    no test moved (the last real count again), so every self-check after a source edit is a flat cycle."""
+    from reckon_mcp import plateau, shadow
+
+    last: dict = {}
+    wants = plateau.PlateauTracker.wants_shadow
+
+    def spy(self, tool, inp):
+        ok = wants(self, tool, inp)
+        if ok:
+            last["counts"] = (self.last_passed, self.last_total)
+        return ok
+
+    plateau.PlateauTracker.wants_shadow = spy
+    shadow.run = lambda argv, d, limit=None: (last.get("counts"), "", 0.0)
+
+
 def replay_breaker(path: str) -> list[tuple[int, str]]:
     t = parse_transcript(path)
     sid = "sweep-" + os.path.basename(path)
@@ -37,7 +55,7 @@ def replay_breaker(path: str) -> list[tuple[int, str]]:
                 with con:
                     hooks._set_allowance(con, sid, prompts[pi].allowance)
                 pi += 1
-            payload = {"session_id": sid, "tool_name": c.name, "tool_input": c.input,
+            payload = {"session_id": sid, "cwd": t.cwd or "/nonexistent", "tool_name": c.name, "tool_input": c.input,
                        "hook_event_name": "PostToolUseFailure" if c.is_error else "PostToolUse"}
             if c.is_error:
                 payload["error"] = c.output
@@ -53,6 +71,7 @@ def replay_breaker(path: str) -> list[tuple[int, str]]:
 
 
 def main() -> int:
+    worst_case_shadow()
     root = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/.claude/projects")
     files = [f for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True) if "/subagents/" not in f]
     calls = total = waste = 0

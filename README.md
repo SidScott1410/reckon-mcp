@@ -11,9 +11,20 @@
 **Loop recovery without babysitting.** Two rules, run in a `PostToolUse` hook after every tool call:
 
 - **The same failure, three times.** The same error line, or the same set of failing tests, whatever the command.
-- **A patching plateau.** Three edit-and-test cycles in a row on the same few files without one more test passing. Each run can fail *differently*, so no two failures match; the pass count is what doesn't move.
+- **A patching plateau.** Three edit-and-check cycles in a row on the same few files without one more test passing. Each run can fail *differently*, so no two failures match; the pass count is what doesn't move. When the agent checks its work some other way (`python3 probe.py`, `python3 -c ...`), there's no pass count to read, so the hook re-runs the agent's *own* last test command and counts it itself (a **shadow run**). Only edits inside the project count as patching: scratch scripts elsewhere are the agent working the problem out.
 
-When either trips, Claude gets the brief inline, next to the tool result. This is the real brief from the multi-file trap sandbox (`demo/make-sandbox.sh --plateau`), trimmed to one failing test:
+And one opt-in check at the end of a turn, in the `Stop` hook (`RECKON_RED_STOP=1`):
+
+- **Stopping on a red suite.** If the agent's own test command still fails when it tries to stop, the hook holds the stop once, with every failing case side by side, and tells it not to edit the tests or hard-code values. If it was only asked to look, or is sure it can't be done, it says so and stops. It's off by default because a pre-registered A/B found no effect (below), and Claude Code shows any Stop block to the user as "stop hook problem".
+
+Shadow runs and the held stop run the user's tests from inside a hook, so they are fenced in:
+- they only re-run a command the agent itself ran this session, exactly, parsed with `shlex` and run without a shell (anything needing one, such as `$(...)`, is never re-run)
+- a hard timeout (`RECKON_SHADOW_TIMEOUT`, default 6 s), after which shadow runs stop for the session
+- no bytecode or pytest cache written, so a shadow run can't quietly fix what the agent is meant to find
+- a stop is held at most once a session, and never when the stop is already a hook's continuation
+- `RECKON_SHADOW_TESTS=0` turns shadow runs off
+
+When a rule trips, Claude gets the brief inline, next to the tool result. For a data-driven test it lists every failing case's got-versus-expected on one line each, and names the data file the test reads. This is the real brief from the multi-file trap sandbox (`demo/make-sandbox.sh --plateau`), trimmed to one failing test:
 
 ````
 Reckon circuit breaker: 3 edit-and-test cycles in a row without a test passing that didn't before (2/5).
@@ -255,9 +266,31 @@ Small samples, one model; treat the replication as the finding and the rest as l
 
 Across these 16 runs and the 20 of the multi-file A/B above, the plateau rule never had a plateau to catch. The live A/B the plan called for (10 Opus runs per arm on this trap, about $8) would only have measured the hook staying silent, so it wasn't run.
 
-So the plateau rule remains proven only by the eval, the unit tests and the replays. Two limits follow from what the models actually did:
-- **Plateaus may be rare** for current Claude models on tasks like these. The 18-session sweep found none either.
-- **The rule watches the test runner.** A loop run through the agent's own check scripts (edit, `python3 probe.py`, edit) has no pass count it can read. Catching that would mean parsing arbitrary script output: future work, and a false-positive risk.
+So the plateau rule remains proven only by the eval, the unit tests and the replays.
+
+**Closing the blind spot, then testing where Haiku actually fails (v0.3.0).** The rule used to watch only the test runner, so a loop of edit, `python3 probe.py`, edit had no pass count it could read. Shadow runs close that gap. The first live pilot then caught a real false positive, which no replay had shown:
+- Haiku's "edits" were writes to its own scratch fitting scripts outside the project, and each script run triggered a shadow run.
+- `shop/orders.py` hadn't changed, so the count stayed flat, and the brief told the model to "stop patching `fit.py`".
+- Now only edits inside the project count as patching.
+
+A second pilot showed why there was still nothing to catch:
+- Every edit Haiku made to the code raised the pass count.
+- The red runs ended with the model *choosing* to stop, at 18/22 or 20/22.
+
+So the remaining candidate was the stop itself. A [pre-registered](evals/registrations/2026-12-21_red_stop.md) A/B tested holding it: 15 Haiku runs per arm on the 7-rule table, where green requires the held-out cases too (`python evals/ab_breaker.py --trap spec --runs 15 --red-stop`):
+
+| arm | green | stops held | cost per run | turns |
+|---|---|---|---|---|
+| hold a red stop once | 7/15 | 9 | $0.049 | 18.1 |
+| control | 6/15 | 0 | $0.071 | 19.8 |
+
+**Holding the stop didn't help (one-sided Fisher p = 0.50).**
+- **What the held runs did:** 1 of the 9 went on to green. In the other 8 the model looked again, and two raised their count, but each then said plainly that no rule it could find fits without hard-coding, and stopped.
+- **What that means:** on this task Haiku isn't stuck or quitting early. It has reached the limit of what it can work out, and a nudge doesn't add ability (Opus solves the same table in one edit).
+- **No harm either:** no held run hard-coded cases (one control run did), and cost was not significantly different (p = 0.23).
+- The plateau rule and shadow runs fired 0 times in these 30 runs.
+
+**Where that leaves the main claim.** Across 108 live runs on four traps since v0.2 (every result file in [`evals/results/`](evals/results/), both arms), Claude models have not produced a patching plateau: the hook and the offline ledger both find none, apart from the two false trips that led to the inside-the-project fix. Where they fail, they either find an environment fault by investigating (the stale-bytecode traps) or hit the limit of the task (the hard table). Neither is a loop the hook can break. The plateau rule stays on, because it costs nothing until it fires and has 0 false positives on real history. But "recovers from plateaus" is not a measured claim, and the README doesn't make it.
 
 Raw results: [`evals/results/`](evals/results/) (the `v0.2.1_spec*` files; the 4-rule run used an earlier version of the table).
 
@@ -311,7 +344,7 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the 185 tests, this 10-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+The eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the 202 tests, this 10-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
 session                 calls    total    waste   eff  trip  hook    saved
@@ -339,6 +372,6 @@ npx @modelcontextprotocol/inspector .venv/bin/reckon-mcp
 
 ## Status
 
-v0.2.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: a live setting where models plateau unaided (none of three traps produced one), or plateau detection over the agent's own check scripts; A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring whether `reckon heal`'s guardrails reduce repeat traps in later sessions.
+v0.3.0, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: a live setting where models plateau unaided (none of four traps in 108 runs produced one); A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring whether `reckon heal`'s guardrails reduce repeat traps in later sessions.
 
 Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.

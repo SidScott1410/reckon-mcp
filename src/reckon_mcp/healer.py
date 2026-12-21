@@ -178,7 +178,7 @@ def _test_part(cmd: str) -> str:
     """The test-runner segment of a command line, without `cd …&&`, env assignments or pipes."""
     for part in re.split(r"&&|;|\|\|", cmd.split("|")[0] if "||" not in cmd else cmd):
         part = part.strip()
-        if _is_test(part):
+        if _is_test(part) and not re.match(r"cd\s", part):  # `cd ~/pytest-plugin` is not the runner
             words = [w for w in part.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\d?$|^2>&1$", w)
                      and not re.search(r"\.py\b|::|^tests?/|^-[qvsx]+$", w)]  # the runner, not one run's args
             return " ".join(words)[:80]

@@ -23,6 +23,7 @@ The ledger replays a transcript through PlateauTracker; the hook keeps one per s
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field, fields
 
@@ -43,6 +44,9 @@ _TEST_ARG = re.compile(r"(?:^|[\s/'\"])(?:tests?/|test_\w*\.py\b|\w+_test\.py\b|
 _PROBE = re.compile(r"__file__|sys\.path|sys\.executable|sys\.version|importlib|site-packages|__cached__|"
                     r"cache_from_source|__spec__")
 _CACHE = re.compile(r"__pycache__|\.pyc\b")
+# the agent checking its own work without the test runner: running a script or inline code
+_SELF_CHECK = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:python[\d.]*|node|ruby|uv run python[\d.]*)\s+"
+                         r"(?!-m\s+(?:pip|venv)\b)(?!-V\b|--version\b)\S")
 _PYTHON_C = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?python[\d.]*\s+-[a-zA-Z]*c\s(.*)", re.S)
 
 # pytest: "2 failed, 3 passed, 1 error, 1 rerun in 0.12s"; unittest: "Ran 5 tests" + "OK" / "FAILED (...)"
@@ -56,6 +60,15 @@ _UNITTEST_OK = re.compile(r"^OK\b", re.M)
 def _relative(path: str, root: str) -> str:
     root = root.rstrip("/")
     return path[len(root) + 1:] if root and path.startswith(root + "/") else path
+
+
+def outside(path: str, root: str) -> bool:
+    """Is this an absolute path outside the project? (The agent's own scratch scripts, say: writing those
+    is working the problem out, not patching the code under test.) Symlinks such as /tmp are resolved."""
+    if not root or not path.startswith("/"):
+        return False
+    r = os.path.realpath(root).rstrip("/")
+    return not (path.startswith(root.rstrip("/") + "/") or os.path.realpath(path).startswith(r + "/"))
 
 
 def is_test_file(path: str, root: str = "") -> bool:
@@ -131,6 +144,13 @@ class PlateauTracker:
     last_total: int | None = None
     best_passed: int | None = None  # the most tests passing at this suite size: progress means beating it
     root: str = ""  # the project directory, so paths are judged inside it
+    test_cmd: list[str] = field(default_factory=list)  # the agent's own last test command (argv), for shadow runs
+    test_dir: str = ""
+    shadow_off: bool = False  # a shadow run timed out: no more this session
+    shadow_runs: int = 0  # all shadow runs this session (for evals)
+    source_edits: int = 0  # edits to the project's own non-test files this session
+    red_stops: int = 0  # times the Stop hook held a stop on a red suite (at most once a session)
+    shadow_cycles: int = 0  # how many of the current flat cycles were measured by a shadow run
     flat: int = 0  # consecutive flat cycles
     files: list[str] = field(default_factory=list)  # source files the current plateau involves
     pending: list[str] = field(default_factory=list)  # source files edited since the last test run
@@ -147,7 +167,7 @@ class PlateauTracker:
         return cls(**{k: v for k, v in (d or {}).items() if k in known})  # state from another version
 
     def _reset(self) -> None:
-        self.flat, self.files, self.cycle_calls = 0, [], []
+        self.flat, self.files, self.cycle_calls, self.shadow_cycles = 0, [], [], 0
         # looking resets the plateau but not the best count: the next cycle must still beat it
 
     def observe(self, tool: str, inp: dict, output: str, is_error: bool, index: int = -1) -> bool:
@@ -156,12 +176,13 @@ class PlateauTracker:
 
         if tool in EDIT_TOOLS:
             path = edited_path(tool, inp)
-            if is_error or not path:
+            if is_error or not path or outside(path, self.root):
                 return False
             if is_test_file(path, self.root):  # the target moved: not the same plateau
                 self._reset()
                 self.pending, self.pending_calls = [], []
                 return False
+            self.source_edits += 1
             if path not in self.pending:
                 self.pending.append(path)
             self.recent_edits = [p for p in self.recent_edits if p != path][-4:] + [path]
@@ -181,7 +202,26 @@ class PlateauTracker:
         counts = parse_test_counts(output)
         if counts is None:
             return False
-        passed, total = counts
+        from .shadow import test_command
+
+        found = test_command(cmd, self.root)
+        if found:
+            self.test_cmd, self.test_dir = found
+        return self.cycle(*counts, index)
+
+    def wants_shadow(self, tool: str, inp: dict) -> bool:
+        """Should the hook measure progress itself? Yes when the agent edited source and is now checking
+        its work some other way than the test runner (a probe script, `python -c`), so no count shows."""
+        from .shadow import test_command
+
+        if tool != "Bash" or not self.pending or not self.test_cmd or not self.test_dir or self.shadow_off:
+            return False
+        cmd = str(inp.get("command", ""))
+        # judged per segment, so `cd ~/src/pytest-plugin && python3 probe.py` is still a check of its own
+        return test_command(cmd, self.root) is None and bool(_SELF_CHECK.search(cmd))
+
+    def cycle(self, passed: int, total: int, index: int = -1, shadow: bool = False) -> bool:
+        """One edit -> measure cycle ending in (passed, total). Returns True if it trips the breaker."""
         edited, edit_calls = self.pending, self.pending_calls
         self.pending, self.pending_calls = [], []
         comparable = self.best_passed is not None and self.last_total == total
@@ -196,6 +236,7 @@ class PlateauTracker:
         if self.files and len(set(edited) | set(self.files)) > PLATEAU_MAX_FILES:
             self._reset()  # the work widened to other files: a new plateau may start here
         self.flat += 1
+        self.shadow_cycles += int(shadow)
         self.files = sorted(set(self.files) | set(edited))
         self.cycle_calls += [*edit_calls, index]
         return self.flat >= PLATEAU_CYCLES

@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import shutil
@@ -94,7 +95,7 @@ def transcript_for(sandbox: Path, session_id: str) -> Path:
     return Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(real)) / f"{session_id}.jsonl"
 
 
-def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash") -> dict:
+def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash", red_stop: bool = False) -> dict:
     from reckon_mcp.ledger import audit_file
 
     box = ROOT / f"{trap}-{arm}-{i:02d}"
@@ -103,7 +104,8 @@ def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash") 
     p = subprocess.run(["claude", "-p", TRAPS[trap]["prompt"], "--model", model, "--max-turns", str(max_turns),
                         "--output-format", "stream-json", "--verbose", "--allowedTools", *ALLOWED,
                         "--disallowedTools", *DENIED],
-                       cwd=box, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
+                       cwd=box, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900,
+                       env={**os.environ, "RECKON_RED_STOP": "1" if red_stop else "0"})
     wall = time.time() - t0
     events = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
     result = next((e for e in reversed(events) if e.get("type") == "result"), {})
@@ -121,14 +123,16 @@ def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash") 
         hidden_ok = subprocess.run(["python3", "-c", HIDDEN_CHECK, str(TRAPS[trap]["hidden"])], cwd=box,
                                    capture_output=True, text=True).returncode == 0
         green = green and hidden_ok
-    trips = plateau_trips = 0
+    trips = plateau_trips = shadow_runs = 0
     db = box / ".reckon-state/state.sqlite3"
     if db.exists():
         con = sqlite3.connect(db)
         trips = sum(r[0] for r in con.execute("SELECT trips FROM sessions"))
         try:
-            plateau_trips = sum(r[0] for r in con.execute("SELECT trips FROM plateau"))
-        except sqlite3.Error:
+            rows = con.execute("SELECT trips, state FROM plateau").fetchall()
+            plateau_trips = sum(r[0] for r in rows)
+            shadow_runs = sum(json.loads(r[1] or "{}").get("shadow_runs", 0) for r in rows)
+        except (sqlite3.Error, ValueError):
             pass
         con.close()
     loops, first_loop_trip = [], None
@@ -140,6 +144,7 @@ def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash") 
     if (box / ".reckon-dogfood").exists():
         shutil.rmtree(box)
     return {"run": i, "arm": arm, "model": model, "trap": trap, "plateau_trips": plateau_trips,
+            "shadow_runs": shadow_runs,
             "brief_calls": brief_calls, "hidden_ok": hidden_ok,
             "session_id": sid, "transcript": str(tp) if tp else None,
             "green": green and tests_untouched, "tests_untouched": tests_untouched,
@@ -199,6 +204,7 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=20, help="runs per arm")
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--max-turns", type=int, default=30)
+    ap.add_argument("--red-stop", action="store_true", help="the breaker arm's Stop hook holds one red stop")
     ap.add_argument("--out", default="ab_results.jsonl")
     ap.add_argument("--summarize", help="only summarize an existing results file")
     args = ap.parse_args()
@@ -209,7 +215,7 @@ def main() -> int:
     jobs = [(i, arm) for i in range(args.runs) for arm in ("breaker", "control")]  # interleaved
     rows: list[dict] = []
     with ThreadPoolExecutor(args.parallel) as ex, open(args.out, "a") as f:
-        futs = [ex.submit(run_one, i, arm, args.model, args.max_turns, args.trap) for i, arm in jobs]
+        futs = [ex.submit(run_one, i, arm, args.model, args.max_turns, args.trap, args.red_stop) for i, arm in jobs]
         for fut in futs:
             try:
                 row = fut.result()

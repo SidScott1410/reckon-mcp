@@ -13,9 +13,7 @@ def projects_dir(tmp_path):
 
 
 def write_session(tmp_path, s: Session, repo) -> None:
-    s.cwd = str(repo)
-    for r in s.records:
-        r["cwd"] = str(repo)
+    s.relocate(str(repo))
     folder = projects_dir(tmp_path) / str(os.path.realpath(repo)).replace("/", "-").replace(".", "-").replace("_", "-")
     s.write(folder / f"{s.session_id}.jsonl")
 
@@ -88,7 +86,7 @@ def test_plateau_becomes_a_rule(tmp_path):
     r = repo(tmp_path)
     write_session(tmp_path, patching_plateau(), r)
     res, _ = run_heal(tmp_path, r)
-    assert res["rules"][0].startswith("When an edit to `/work/demo/shop/cart.py, /work/demo/shop/pricing.py` "
+    assert res["rules"][0].startswith("When an edit to `shop/cart.py, shop/pricing.py` "
                                       "doesn't raise the number of passing tests")
 
 
@@ -159,3 +157,8 @@ def test_every_path_in_a_signature_is_made_relative(tmp_path):
     sig = f"{proj}/shop/cart.py, {proj}/shop/pricing.py"
     assert _rel(sig, proj) == "shop/cart.py, shop/pricing.py"
     assert _rel("/elsewhere/a.py", proj) == "/elsewhere/a.py"
+
+
+def test_test_part_skips_a_cd_into_a_folder_named_pytest():
+    from reckon_mcp.healer import _test_part
+    assert _test_part("cd /src/pytest-plugin && python -m pytest -q tests/x.py | tail") == "python -m pytest"

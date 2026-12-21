@@ -12,7 +12,7 @@ The measurements, and their limits, are under "What reckon-mcp tests" below. In 
 - **No false alarms** on 18 real sessions.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
 - **Typical runs are not shortened.**
-- **No live plateau yet.** The plateau rule has never fired on a live model. On three traps built to provoke one, Haiku and Opus worked the problem out instead of patching in circles.
+- **No live plateau yet.** In 108 live runs on four traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
 
 ## The problem
 
@@ -51,7 +51,9 @@ Open questions, in priority order:
    - **Second A/B (v0.2, the warning replaced by the inline Fresh-Eyes brief).** It tested the spread as a stated hypothesis, and it replicated: on the same trap the spread of turns fell from 5.5 to 2.5 (p = 0.027) and of cost by more than half (p = 0.031). Means again did not differ.
    - **The plateau trap.** On a multi-file trap built to provoke patching plateaus, Haiku investigated instead of patching in circles, and the plateau rule never fired in 20 runs.
    - **A spec-inference trap (v0.2.1).** A plain hard task: work out seven interacting pricing rules from a table of cases. Opus solved it in one edit in all 4 runs. Haiku iterated in its own scratch scripts rather than through the test runner, so the rule had nothing to count.
-   - **So far:** the breaker cuts off long loops and leaves typical runs alone. Whether the plateau rule helps a live model is still open. It is possible that current models rarely plateau on tasks like these, and that when they do iterate, they do it where a test-runner rule can't see.
+   - **Seeing past the test runner.** Shadow runs now let the hook count progress when the agent checks its work with its own scripts. On the spec trap they found nothing: Haiku's iterating happened in scratch scripts outside the project, and each of its edits to the code raised the pass count.
+   - **Holding a red stop.** The red runs ended with the model choosing to stop. A pre-registered A/B held that stop once, with every failing case laid out: 7/15 green against 6/15 (p = 0.50). The held runs looked again, then said, correctly, that they couldn't find the rule. That is a capability limit, not a loop.
+   - **So far:** the breaker cuts off long identical-failure loops and leaves typical runs alone. Whether current models plateau at all is the open question; in these settings they don't. The next test needs a setting where they do, perhaps long real tasks rather than traps, before any intervention can be measured against it.
 4. **Verified progress beyond tests.** "A test passed" is a strong signal, but many tasks have no tests. A general notion of verified progress is the hard part of the served-token idea applied to agents.
 
 The bet underneath all of it is the Missing Meter's: whoever meters the work defines the business. Agents will be bought by the outcome, and the outcome has to be measured in a unit both sides can check.

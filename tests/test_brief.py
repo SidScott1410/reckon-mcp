@@ -82,7 +82,8 @@ def test_plateau_brief(tmp_path):
                                 "fresh from disk: diagnose the mismatch before editing again.")
     text = b["text"]
     assert text.startswith(b["instruction"])
-    assert "Stale bytecode:" in text and "def test_tax():" in text and "E       assert 105.0 == 110" in text
+    assert "Stale bytecode:" in text and "def test_tax():" in text
+    assert "test_tax: assert 105.0 == 110 | +  where 105.0 = with_tax(100)" in text
     assert "`python3` -> " in text and "`pytest` -> " in text
     assert len(text) <= 4000
     json.dumps(b)  # serialisable for MCP
@@ -115,7 +116,7 @@ def test_mcp_tool_reads_the_latest_transcript(tmp_path):
 
 
 def test_mcp_tool_reports_a_plateau(tmp_path):
-    s = Session("aaaaaaaa-fresh").user("Fix it.")
+    s = Session("aaaaaaaa-fresh", cwd="/w").user("Fix it.")
     s.call("Bash", {"command": "pytest -q"}, _shop_run("ab"), is_error=True)
     for k, f in enumerate(["ac", "bc", "abc"]):
         s.call("Edit", {"file_path": "/w/shop/pricing.py", "old_string": f"#{k}", "new_string": "x"}, "Updated.")
@@ -159,3 +160,52 @@ def test_mcp_tool_skips_a_failing_grep(tmp_path):
     s.call("Bash", {"command": "grep -rn nothing ."}, "Exit code 1", is_error=True)
     b = fresh_eyes(project_dir=str(project(tmp_path / "r")), transcript_path=str(s.write(tmp_path / "s.jsonl")))
     assert b["last_failure_command"] == "python -m pytest -q" and b["failing_tests"]
+
+
+SPEC_OUT = """\
+FF.
+=================================== FAILURES ===================================
+_____________________ test_order_total[case0] _____________________
+>       assert order_total(case["lines"]) == case["total"]
+E       assert 10.85 == 10.25
+E        +  where 10.85 = order_total([('food', 3.35, 3)])
+_____________________ test_order_total[case1] _____________________
+E       assert 54.0 == 51.3
+E        +  where 54.0 = order_total([('book', 25.0, 2)])
+_____________________ test_order_total[case2] _____________________
+E       assert 102.6 == 97.2
+=========================== short test summary info ============================
+FAILED tests/test_orders.py::test_order_total[case0] - assert 10.85 == 10.25
+FAILED tests/test_orders.py::test_order_total[case1] - assert 54.0 == 51.3
+FAILED tests/test_orders.py::test_order_total[case2] - assert 102.6 == 97.2
+3 failed, 1 passed in 0.02s
+"""
+
+
+def spec_project(tmp_path):
+    (tmp_path / "tests").mkdir(parents=True)
+    (tmp_path / "tests" / "cases.json").write_text('[{"id": 1}, {"id": 2}, {"id": 3}, {"id": 4}]')
+    (tmp_path / "tests" / "test_orders.py").write_text(
+        "import json\nfrom pathlib import Path\n\nCASES = json.loads((Path(__file__).parent / 'cases.json')"
+        ".read_text())\n\n\ndef test_order_total(case):\n    assert order_total(case) == case\n")
+    return tmp_path
+
+
+def test_failing_cases_side_by_side():
+    from reckon_mcp.brief import failing_cases
+    cases = failing_cases(SPEC_OUT)
+    assert cases == ["test_order_total[case0]: assert 10.85 == 10.25 | "
+                     "+  where 10.85 = order_total([('food', 3.35, 3)])",
+                     "test_order_total[case1]: assert 54.0 == 51.3 | +  where 54.0 = order_total([('book', 25.0, 2)])",
+                     "test_order_total[case2]: assert 102.6 == 97.2"]
+    assert failing_cases(SPEC_OUT, limit=1)[-1] == "... and 2 more"
+
+
+def test_data_driven_brief_names_the_data_and_asks_for_one_rule(tmp_path):
+    root = spec_project(tmp_path)
+    b = build_brief(root, SPEC_OUT, files=[str(root / "shop" / "orders.py")], passed=1, total=4, cycles=3)
+    assert b["data_files"] == ["`tests/cases.json`, 4 entries: the failing test reads it, so its expected "
+                               "values come from there"]
+    assert "work out the one rule that explains every expected value" in b["instruction"]
+    assert b["text"].count("def test_order_total") == 1  # one source, not one per parametrized case
+    assert "Failing cases (got vs expected):" in b["text"]

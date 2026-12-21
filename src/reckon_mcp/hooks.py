@@ -1,7 +1,9 @@
 """Claude Code hooks: a circuit breaker on tool failures and a receipt at Stop.
 
     reckon-hook post-tool-use      register on PostToolUse and PostToolUseFailure
-    reckon-hook stop               prints the one-line receipt
+    reckon-hook stop               prints the one-line receipt; with RECKON_RED_STOP=1, also
+                                   holds a stop once a session while the agent's own test
+                                   command still fails (opt-in: an A/B found no effect)
     reckon-hook stop --system-message
                                    the same line wrapped as {"systemMessage": ...},
                                    which Claude Code shows to the user (plain stdout
@@ -43,6 +45,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import shadow
 from .brief import build_brief
 from .ledger import (
     LOOP_MAX_GAP,
@@ -280,8 +283,8 @@ def record_tool_use(payload: dict) -> dict:
             text = _failure_text(payload)
             excused = _use_allowance(con, sid, payload)
             refused = failed and refused_before_running(text)
-            tracker, by_plateau = _plateau_step(con, sid, payload, tool, inp, text, failed, n_calls,
-                                                observe=not excused and not refused)
+            tracker, by_plateau, shadow_out = _plateau_step(con, sid, payload, tool, inp, text, failed, n_calls,
+                                                            observe=not excused and not refused)
             if excused:
                 pass  # a repeat the user asked for: not a failure streak, and not loop spend
             elif refused:
@@ -322,8 +325,11 @@ def record_tool_use(payload: dict) -> dict:
     msg = ""
     if tripped:
         if by_plateau:
-            why = (f"{tracker.flat} edit-and-test cycles in a row without a test passing that didn't before "
-                   f"({tracker.last_passed}/{tracker.last_total})")
+            why = (f"{tracker.flat} edit-and-check cycles in a row without a test passing that didn't before "
+                   f"(best {tracker.best_passed}/{tracker.last_total}, now {tracker.last_passed}/{tracker.last_total})")
+            if tracker.shadow_cycles:
+                why += (f"; reckon re-ran your own `{' '.join(tracker.test_cmd)}` after "
+                        f"{tracker.shadow_cycles} of your checks to measure it")
         elif by_count:
             why = f"the same failure {streak} times in a row ({', '.join(sorted(failed_tools))})"
         else:
@@ -335,14 +341,14 @@ def record_tool_use(payload: dict) -> dict:
                    "read the failing assertion and check the environment before the next change "
                    "(`get_fresh_eyes_brief` re-reads it from disk).")
         else:
-            msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, text, tracker, by_plateau,
-                                                                       streak)
+            msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, shadow_out or text, tracker,
+                                                                       by_plateau, streak)
     return {"tripped": tripped, "kind": kind, "message": msg, "streak": streak, "loop_usd": loop,
             "total_usd": total}
 
 
 def _plateau_step(con: sqlite3.Connection, sid: str, payload: dict, tool: str, inp: dict, text: str,
-                  failed: bool, n_calls: int, observe: bool) -> tuple[PlateauTracker, bool]:
+                  failed: bool, n_calls: int, observe: bool) -> tuple[PlateauTracker, bool, str]:
     """The plateau rule's state for this call. Its own savepoint: whatever goes wrong here (a state row
     from another build, an odd payload), the identical-failure and spend rules still run."""
     try:
@@ -351,16 +357,24 @@ def _plateau_step(con: sqlite3.Connection, sid: str, payload: dict, tool: str, i
         tracker = PlateauTracker.from_dict(json.loads(row[0]) if row and row[0] else None)
         tracker.root = tracker.root or str(payload.get("cwd") or "")
         tripped = tracker.observe(tool, inp, text, failed, n_calls) if observe else False
+        shadow_out = ""
+        if observe and not tripped and shadow.enabled() and tracker.wants_shadow(tool, inp):
+            counts, shadow_out, took = shadow.run(tracker.test_cmd, tracker.test_dir)
+            tracker.shadow_runs += 1
+            if counts:
+                tripped = tracker.cycle(*counts, n_calls, shadow=True)
+            if took > shadow.timeout():
+                tracker.shadow_off = True  # too slow to run inside a hook: stop for this session
         con.execute("INSERT OR REPLACE INTO plateau (session_id, state, trips) VALUES (?,?,?)",
                     (sid, json.dumps(tracker.as_dict()), row[1] if row else 0))
         con.execute("RELEASE plateau_step")
-        return tracker, tripped
+        return tracker, tripped, shadow_out
     except Exception:  # noqa: BLE001
         con.execute("ROLLBACK TO plateau_step")
         con.execute("RELEASE plateau_step")
         if os.environ.get("RECKON_DEBUG"):
             raise
-        return PlateauTracker(), False
+        return PlateauTracker(), False, ""
 
 
 def _fresh_eyes(payload: dict, tool: str, inp: dict, text: str, tracker: PlateauTracker, plateau: bool,
@@ -415,6 +429,54 @@ def stop_receipt(payload: dict) -> str:
     return format_receipt(total, total - loop, loop)
 
 
+# ---------------------------------------------------------------- stopping on red
+
+
+def red_stop_enabled() -> bool:
+    """Opt-in (RECKON_RED_STOP=1). In a pre-registered A/B it didn't change outcomes (Haiku 7/15 green with
+    it, 6/15 without, p = 0.50): held runs looked again, then said they couldn't find the rule. And Claude
+    Code shows every Stop block to the user as "stop hook problem"."""
+    return os.environ.get("RECKON_RED_STOP", "0").lower() in ("1", "true", "yes", "on")
+
+
+def red_stop(payload: dict) -> str | None:
+    """Hold a stop, once a session, when the agent's own test command still fails right now. Returns the
+    reason to show the model, or None to let it stop.
+
+    The live pilot behind this: on a hard task (pricing rules inferred from cases) Haiku never patched in
+    circles. It ended its turn with the suite still red (18/22, 20/22) in 6 of 8 runs, once without having
+    edited anything. A plateau rule has nothing to catch there; the stop is the moment to step in. Replayed
+    over the author's 88 real turn ends, the worst case holds none."""
+    if not red_stop_enabled() or payload.get("stop_hook_active"):
+        return None  # a stop that is already a hook's continuation: never hold it twice
+    sid = str(payload.get("session_id") or "")
+    con = connect()
+    try:
+        with con:
+            row = con.execute("SELECT state FROM plateau WHERE session_id = ?", (sid,)).fetchone()
+            tracker = PlateauTracker.from_dict(json.loads(row[0]) if row and row[0] else None)
+            if not (tracker.test_cmd and tracker.test_dir) or tracker.red_stops:
+                return None
+            counts, out, took = shadow.run(tracker.test_cmd, tracker.test_dir)  # fresh: as it stands now
+            if not counts or counts[0] >= counts[1]:
+                return None
+            tracker.red_stops += 1
+            con.execute("UPDATE plateau SET state = ? WHERE session_id = ?", (json.dumps(tracker.as_dict()), sid))
+    finally:
+        con.close()
+    passed, total = counts
+    cmd = " ".join(tracker.test_cmd)
+    intro = (f"Reckon: before you stop, `{cmd}` still fails: {passed}/{total} pass right now (reckon just re-ran "
+             "it). Here is every failing case and the facts read fresh from disk. Look at all of them together "
+             "and work out what they have in common, then fix the code under test. Don't edit the tests or "
+             "hard-code expected values. If you weren't asked to make them pass, or you're sure it can't be done, "
+             "say so plainly and stop.")
+    try:
+        return build_brief(tracker.test_dir, out, passed=passed, total=total, intro=intro)["text"]
+    except Exception:  # noqa: BLE001
+        return intro
+
+
 # ---------------------------------------------------------------- cli
 
 
@@ -437,8 +499,20 @@ def main(argv: list[str] | None = None) -> int:
             if out:
                 print(json.dumps(out))
         elif cmd == "stop":
+            try:
+                held = red_stop(payload)
+            except Exception:  # noqa: BLE001  the receipt still shows
+                if os.environ.get("RECKON_DEBUG"):
+                    raise
+                held = None
             line = stop_receipt(payload)
-            print(json.dumps({"systemMessage": line}) if "--system-message" in args else line)
+            if held:
+                # the only form that holds a stop (additionalContext reaches the transcript, but the turn
+                # still ends); Claude Code labels any Stop block "stop hook problem" in its UI
+                print(json.dumps({"decision": "block", "reason": held, "systemMessage": f"{line} · reckon: tests "
+                                  "still red, asked Claude to take one more look"}))
+            else:
+                print(json.dumps({"systemMessage": line}) if "--system-message" in args else line)
         else:
             print("usage: reckon-hook {post-tool-use|stop [--system-message]}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001  fail open: never break the host session

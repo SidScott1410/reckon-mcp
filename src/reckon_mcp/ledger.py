@@ -486,7 +486,7 @@ def parse_test_counts(text: str) -> tuple[int, int] | None:
     return parse(text)
 
 
-_LOOKS_UP = re.compile(r"\s*[({]?\s*(?:which|type|command -v|whereis|echo|ls|cat|grep|rg)\b")
+_LOOKS_UP = re.compile(r"\s*[({]?\s*(?:which|type|command -v|whereis|echo|ls|cat|grep|rg|cd)\b")
 
 
 def _is_test(cmd: str) -> bool:

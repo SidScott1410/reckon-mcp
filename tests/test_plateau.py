@@ -142,14 +142,14 @@ def test_requested_repeats_are_excused(tmp_path):
 
 
 def test_hook_trips_with_the_fresh_eyes_brief(tmp_path):
-    s = patching_plateau()
-    s.cwd = str(tmp_path)
-    outs = [hooks.hook_output(p, hooks.record_tool_use({**p, "cwd": str(tmp_path)}))
+    s = patching_plateau().relocate(str(tmp_path))
+    outs = [hooks.hook_output(p, hooks.record_tool_use(p))
             for p in s.replay(tmp_path / "t.jsonl")]
     assert [i for i, o in enumerate(outs) if o] == [7]
     ctx = outs[7]["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith("Reckon circuit breaker: 3 edit-and-test cycles in a row")
-    assert "Stop patching `/work/demo/shop/cart.py`, `/work/demo/shop/pricing.py`. Your last 3 edits did not " \
+    assert ctx.startswith("Reckon circuit breaker: 3 edit-and-check cycles in a row without a test passing that "
+                          "didn't before (best 2/4, now 1/4).")
+    assert "Stop patching `shop/cart.py`, `shop/pricing.py`. Your last 3 edits did not " \
            "move the passing tests (1/4)." in ctx
     assert "Environment:" in ctx and "git diff --stat" in ctx
 

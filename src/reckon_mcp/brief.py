@@ -16,6 +16,7 @@ Every step is bounded (file count, line count, subprocess timeouts) so the hook 
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shutil
@@ -49,6 +50,54 @@ def failing_tests(output: str) -> list[tuple[str | None, str]]:
             seen.add(name)
             out.append((f, name))
     return out[:MAX_TESTS]
+
+
+MAX_CASES = 12
+_SECTION = re.compile(r"^_{3,} (\S.*?) _{3,}$", re.M)
+_E_LINE = re.compile(r"^E\s+(.*\S)", re.M)
+_DATA_FILE = re.compile(r"""["']([\w./-]+\.(?:json|csv|tsv|ya?ml|toml|txt))["']""")
+
+
+def failing_cases(output: str, limit: int = MAX_CASES) -> list[str]:
+    """One line per failing case from pytest's failure sections: `case: assert got == want | where ...`.
+
+    For data-driven tests this is the evidence that matters: every case's mismatch side by side, so
+    a rule can be worked out from all of them at once instead of one at a time."""
+    heads = list(_SECTION.finditer(output))
+    cases = []
+    for i, h in enumerate(heads):
+        body = output[h.end(): heads[i + 1].start() if i + 1 < len(heads) else len(output)]
+        e = [ln.strip() for ln in _E_LINE.findall(body)][:2]
+        if e:
+            cases.append(f"{h.group(1)}: " + " | ".join(x[:150] for x in e))
+    return cases[:limit] + ([f"... and {len(cases) - limit} more"] if len(cases) > limit else [])
+
+
+def data_files(root: Path, tests: list[dict]) -> list[str]:
+    """Data files a failing test reads (string literals in its source or its module), with their size."""
+    found = []
+    for t in tests:
+        path = root / t["file"] if t.get("file") else None
+        try:
+            module = path.read_text(errors="replace") if path and path.is_file() else (t.get("source") or "")
+        except OSError:
+            continue
+        for name in dict.fromkeys(_DATA_FILE.findall(module)):
+            for cand in (path.parent / name if path else None, root / name):
+                if cand is not None and cand.is_file():
+                    rel = str(cand.relative_to(root)) if cand.is_relative_to(root) else str(cand)
+                    note = ""
+                    if cand.suffix == ".json":
+                        try:
+                            obj = json.loads(cand.read_text())
+                            note = f", {len(obj)} entries" if isinstance(obj, list | dict) else ""
+                        except (OSError, ValueError):
+                            pass
+                    line = f"`{rel}`{note}: the failing test reads it, so its expected values come from there"
+                    if line not in found:
+                        found.append(line)
+                    break
+    return found[:4]
 
 
 def assertion_lines(output: str, limit: int = 6) -> list[str]:
@@ -147,7 +196,7 @@ def environment(root: Path) -> list[str]:
 
 def build_brief(project_dir: str | Path, failure_output: str, *, files: list[str] | None = None,
                 passed: int | None = None, total: int | None = None, cycles: int | None = None,
-                command: str | None = None, repeats: int | None = None) -> dict:
+                command: str | None = None, repeats: int | None = None, intro: str | None = None) -> dict:
     """The brief as data plus `text`, ready to hand to the model."""
     root = Path(project_dir or ".").resolve()
     tests = []
@@ -160,14 +209,19 @@ def build_brief(project_dir: str | Path, failure_output: str, *, files: list[str
         "project_dir": str(root),
         "failing_tests": tests,
         "assertions": assertion_lines(failure_output or ""),
+        "failing_cases": failing_cases(failure_output or ""),
         "git_diff_stat": _run(["git", "diff", "--stat"], root)[-1500:],
         "environment": environment(root),
         "stale_bytecode": stale_bytecode(root),
     }
+    data["data_files"] = data_files(root, tests)
+    many = len(data["failing_cases"]) >= 3
+    rule_hint = (" Look at all the failing cases together and work out the one rule that explains every "
+                 "expected value, instead of patching one case at a time.") if many else ""
     if files and cycles:
         head = (f"Stop patching {', '.join(f'`{f}`' for f in files)}. Your last {cycles} edits did not move "
                 f"the passing tests ({passed}/{total}). Here is the failing test assertion and the environment "
-                "state, read fresh from disk: diagnose the mismatch before editing again.")
+                "state, read fresh from disk: diagnose the mismatch before editing again." + rule_hint)
     elif repeats:
         head = (f"Stop retrying{f' `{command}`' if command else ''}: it failed the same way {repeats} times. "
                 "Here is the failing test assertion and the environment state, read fresh from disk: diagnose "
@@ -175,16 +229,22 @@ def build_brief(project_dir: str | Path, failure_output: str, *, files: list[str
     else:
         head = ("Fresh-eyes brief: the latest failure and the environment, read fresh from disk. Diagnose from "
                 "these facts, not from the conversation so far.")
+    if intro:
+        head = intro
     parts = [head]
     if data["stale_bytecode"]:
         parts.append("Stale bytecode:\n" + "\n".join(f"- {s}" for s in data["stale_bytecode"]))
-    for t in tests:
+    for t in tests[:1] if data["failing_cases"] and len(tests) > 1 else tests:
         if t["source"]:
             parts.append(f"Failing test `{t['test']}` ({t['file']}):\n```python\n{t['source']}\n```")
         else:
             parts.append(f"Failing test `{t['test']}` (source not found under {root.name}/)")
-    if data["assertions"]:
+    if data["failing_cases"]:
+        parts.append("Failing cases (got vs expected):\n" + "\n".join(f"  {c}" for c in data["failing_cases"]))
+    elif data["assertions"]:
         parts.append("Assertions:\n" + "\n".join(f"  {a}" for a in data["assertions"]))
+    if data["data_files"]:
+        parts.append("Test data:\n" + "\n".join(f"- {d}" for d in data["data_files"]))
     parts.append("Changed so far (git diff --stat):\n" + (data["git_diff_stat"] or "  (nothing, or not a git repo)"))
     parts.append("Environment:\n" + "\n".join(f"- {e}" for e in data["environment"]))
     data["text"] = "\n\n".join(parts)[:4000]

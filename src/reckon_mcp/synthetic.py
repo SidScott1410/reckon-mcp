@@ -90,6 +90,13 @@ class Session:
         self.cuts.append(len(self.records))
         return self
 
+    def relocate(self, cwd: str) -> Session:
+        """Move the whole session to another project folder: its cwd and every path under the old one."""
+        old, new = self.cwd.rstrip("/"), str(cwd).rstrip("/")
+        self.records, self.payloads = json.loads(json.dumps([self.records, self.payloads]).replace(old, new))
+        self.cwd = new
+        return self
+
     def write(self, path: Path, upto: int | None = None) -> Path:
         """Write the transcript, or only its first `upto` records (as it stood mid-session)."""
         path.parent.mkdir(parents=True, exist_ok=True)

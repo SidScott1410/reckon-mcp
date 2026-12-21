@@ -32,6 +32,7 @@ from pathlib import Path
 os.environ["RECKON_PRICES"] = "builtin"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+os.environ["RECKON_SHADOW_TESTS"] = "0"  # a replay never runs anything
 from reckon_mcp import hooks  # noqa: E402
 from reckon_mcp.ledger import audit_file  # noqa: E402
 from reckon_mcp.synthetic import ALL, TURN_COST_USD  # noqa: E402
