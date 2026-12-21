@@ -27,7 +27,7 @@ MAX_TEST_LINES = 18
 MAX_PY_FILES = 400
 _SKIP_DIRS = {".git", ".venv", "venv", "node_modules", ".tox", ".mypy_cache", ".pytest_cache", "site-packages"}
 
-_PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+\.py)::(\S+?)(?: - (.*))?$", re.M)
+_PYTEST_FAILED = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+\.py)::([\w:.]+)(?:\[[^\]]*\])?(?: - (.*))?$", re.M)
 _PYTEST_SECTION = re.compile(r"^_{3,} (\S+) _{3,}$", re.M)
 _UNITTEST_FAIL = re.compile(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", re.M)
 _ASSERT_LINE = re.compile(r"^(?:E\s{2,}.*|\w*(?:Error|Exception): .*|AssertionError.*)$", re.M)
@@ -37,7 +37,7 @@ def failing_tests(output: str) -> list[tuple[str | None, str]]:
     """[(file or None, test name)] from pytest or unittest output, in order, deduplicated."""
     found: list[tuple[str | None, str]] = []
     for m in _PYTEST_FAILED.finditer(output):
-        found.append((m.group(1), m.group(2).split("[")[0]))
+        found.append((m.group(1), m.group(2)))
     if not found:
         found += [(None, m.group(1).split("[")[0]) for m in _PYTEST_SECTION.finditer(output)]
     for m in _UNITTEST_FAIL.finditer(output):
@@ -76,16 +76,21 @@ def _py_files(root: Path):
 def find_test_source(root: Path, file: str | None, name: str) -> tuple[str, str] | None:
     """(relative path, source of the test function) or None. `name` may be `Class.test_x` or `Class::test_x`."""
     parts = re.split(r"::|\.", name)
-    func = parts[-1]
-    candidates = [root / file] if file and (root / file).is_file() else []
-    candidates += [p for p in _py_files(root) if p.name.startswith("test") or p.name.endswith("_test.py")]
-    for path in candidates:
+    func, cls = parts[-1], (parts[-2] if len(parts) > 1 else None)
+
+    def candidates():
+        if file and (root / file).is_file():
+            yield root / file
+        yield from (p for p in _py_files(root) if p.name.startswith("test") or p.name.endswith("_test.py"))
+
+    for path in candidates():
         try:
             src = path.read_text(errors="replace")
             tree = ast.parse(src)
         except (OSError, SyntaxError, ValueError):
             continue
-        for node in ast.walk(tree):
+        scopes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls] if cls else [tree]
+        for node in (n for scope in scopes for n in ast.walk(scope)):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == func:
                 lines = src.splitlines()[node.lineno - 1: node.end_lineno]
                 if len(lines) > MAX_TEST_LINES:
@@ -104,12 +109,14 @@ def stale_bytecode(root: Path) -> list[str]:
             continue
         for pyc in cache.glob(f"{src.stem}.*.pyc"):
             try:
-                header = pyc.read_bytes()[:16]
+                with pyc.open("rb") as fh:
+                    header = fh.read(16)
+                newer = src.stat().st_mtime > pyc.stat().st_mtime  # a broken symlink raises here
             except OSError:
                 continue
-            flags = int.from_bytes(header[4:8], "little") if len(header) >= 8 else 0
+            flags = int.from_bytes(header[4:8], "little") if len(header) >= 8 else 0  # PEP 552
             if flags & 0b01 and not flags & 0b10:  # hash-based, check_source off
-                newer = " The source has been edited since." if src.stat().st_mtime > pyc.stat().st_mtime else ""
+                newer = " The source has been edited since." if newer else ""
                 found.append(f"`{pyc.relative_to(root)}` is an unchecked-hash .pyc: Python runs it without "
                              f"checking `{src.relative_to(root)}`, so edits to that file have no effect until "
                              f"the .pyc is deleted.{newer}")
@@ -131,7 +138,9 @@ def environment(root: Path) -> list[str]:
     for venv in (".venv", "venv"):
         local = root / venv / "bin"
         if local.is_dir():
-            on_path = (shutil.which("python") or "").startswith(str(local))
+            found = shutil.which("python") or shutil.which("python3")
+            # compare directories: /tmp vs /private/tmp, and a venv's python is a symlink out of the venv
+            on_path = bool(found) and Path(found).parent.resolve() == local.resolve()
             lines.append(f"project venv `{venv}/` exists; {'it is' if on_path else 'it is NOT'} the `python` on PATH")
     return lines
 

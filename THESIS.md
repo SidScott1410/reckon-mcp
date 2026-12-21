@@ -11,7 +11,8 @@ The measurements, and their limits, are under "What reckon-mcp tests" below. In 
 
 - **No false alarms** on 18 real sessions.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
-- **Typical runs are not shortened**, and the new plateau rule has yet to fire on a live model.
+- **Typical runs are not shortened.**
+- **No live plateau yet.** The plateau rule has never fired on a live model. On three traps built to provoke one, Haiku and Opus worked the problem out instead of patching in circles.
 
 ## The problem
 
@@ -39,7 +40,7 @@ Three properties make it useful rather than decorative:
 
 The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its eval is synthetic and says so: ten scripted sessions with known loops (two of them v0.2's patching plateau and its no-loop control), asserting the exact call where the breaker fires and the loop spend it would have prevented. Three of them reproduce failures found by running it in a real Claude Code session, including a false positive: three runs the user explicitly asked for, which the breaker had called waste. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session, a sanity check rather than a validation.
 
-Two empirical checks go beyond the synthetic eval. **Precision:** replayed over the author's 18 real Claude Code sessions (1,808 tool calls, $146.29 at v0.2; plateau rule included), the ledger and the breaker raise no flags at all: zero false positives, once the false positives that the same sweep first turned up were fixed. **Recovery:** in a sandbox with a planted stale-bytecode trap (a `__pycache__` file that silently ignores every source edit), live Opus and Haiku sessions each repeated the same failing test run, the breaker fired at the third identical failure, and each model called the audit, found the `.pyc` and got the tests green: Opus in 11 turns for $0.37 (89% efficiency), Haiku in 12 turns for about $0.01. Both checks are small. One person's history can show the rules don't cry wolf, but not how often real loops happen. And a single recovery per model, with no matched run without the hook, doesn't show the warning *caused* the recovery. That is open question 3 below.
+Two empirical checks go beyond the synthetic eval. **Precision:** replayed over the author's 18 real Claude Code sessions (1,914 tool calls, $154.47 at v0.2.1; plateau rule included), the ledger and the breaker raise no flags at all: zero false positives, once the false positives that the same sweep first turned up were fixed. **Recovery:** in a sandbox with a planted stale-bytecode trap (a `__pycache__` file that silently ignores every source edit), live Opus and Haiku sessions each repeated the same failing test run, the breaker fired at the third identical failure, and each model called the audit, found the `.pyc` and got the tests green: Opus in 11 turns for $0.37 (89% efficiency), Haiku in 12 turns for about $0.01. Both checks are small. One person's history can show the rules don't cry wolf, but not how often real loops happen. And a single recovery per model, with no matched run without the hook, doesn't show the warning *caused* the recovery. That is open question 3 below.
 
 Open questions, in priority order:
 
@@ -49,7 +50,8 @@ Open questions, in priority order:
    - **First A/B (v0.1).** 40 live Haiku sessions on the stale-bytecode trap, 20 with the breaker and 20 without. No difference in outcome, mean cost or turns: every run recovered either way, because Haiku tends to find the bug on its own a few runs later. The one difference was a narrower spread of cost with the breaker (p = 0.004), but that test was chosen after seeing the data.
    - **Second A/B (v0.2, the warning replaced by the inline Fresh-Eyes brief).** It tested the spread as a stated hypothesis, and it replicated: on the same trap the spread of turns fell from 5.5 to 2.5 (p = 0.027) and of cost by more than half (p = 0.031). Means again did not differ.
    - **The plateau trap.** On a multi-file trap built to provoke patching plateaus, Haiku investigated instead of patching in circles, and the plateau rule never fired in 20 runs.
-   - **So far:** the breaker cuts off long loops and leaves typical runs alone. Whether the plateau rule helps a live model is still open; it needs a trap or model that plateaus unaided, more runs, and stronger models.
+   - **A spec-inference trap (v0.2.1).** A plain hard task: work out seven interacting pricing rules from a table of cases. Opus solved it in one edit in all 4 runs. Haiku iterated in its own scratch scripts rather than through the test runner, so the rule had nothing to count.
+   - **So far:** the breaker cuts off long loops and leaves typical runs alone. Whether the plateau rule helps a live model is still open. It is possible that current models rarely plateau on tasks like these, and that when they do iterate, they do it where a test-runner rule can't see.
 4. **Verified progress beyond tests.** "A test passed" is a strong signal, but many tasks have no tests. A general notion of verified progress is the hard part of the served-token idea applied to agents.
 
 The bet underneath all of it is the Missing Meter's: whoever meters the work defines the business. Agents will be bought by the outcome, and the outcome has to be measured in a unit both sides can check.

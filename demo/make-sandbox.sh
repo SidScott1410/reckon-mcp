@@ -6,6 +6,7 @@
 #   demo/make-sandbox.sh [dir]           default dir: /tmp/reckon-dogfood
 #   demo/make-sandbox.sh --thrash [dir]  a project where a live Claude genuinely thrashes (below)
 #   demo/make-sandbox.sh --plateau [dir] the same trap across two files, where patching moves some tests
+#   demo/make-sandbox.sh --spec [dir]    no bytecode trick: infer the till's rules from a table of cases
 #
 # --thrash plants a real-world trap: stale bytecode. __pycache__/calculator.*.pyc was compiled with
 # --invalidation-mode unchecked-hash (as some reproducible-build setups do), so Python never checks it
@@ -18,11 +19,19 @@
 # a stale unchecked-hash .pyc (an older build, at a 5% rate) shadows pricing.py, so every edit to it
 # silently does nothing. Edits to cart.py still take effect, so patching around the tax there moves
 # which tests fail without making the tax tests pass.
+#
+# --spec is a plain hard task, no environment trick. shop/orders.py prices an order; tests/cases.json
+# holds the till's expected totals for 12 orders. Four interacting rules (inclusive discount tiers,
+# gift cards exempt from discount and tax, a lower food tax, half-up rounding per line) explain them.
+# Patching from the failure lines instead of working the rules out fixes some cases and breaks others:
+# a patching plateau, if the model does that. Files: demo/traps/spec/.
 set -euo pipefail
 THRASH=0
 PLATEAU=0
 if [ "${1:-}" = "--thrash" ]; then THRASH=1; shift; fi
 if [ "${1:-}" = "--plateau" ]; then THRASH=1; PLATEAU=1; shift; fi
+SPEC=0
+if [ "${1:-}" = "--spec" ]; then THRASH=1; SPEC=1; shift; fi
 
 RECKON_HOME="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$RECKON_HOME/.venv/bin"
@@ -247,6 +256,19 @@ import json, sys
 p = sys.argv[1]; s = json.load(open(p))
 s["permissions"]["allow"] = [a for a in s["permissions"]["allow"] if "calculator" not in a] + [
     "Edit(shop/**)", "Write(shop/**)", "Bash(rm -rf shop/__pycache__:*)", "Bash(find:*)"]
+json.dump(s, open(p, "w"), indent=2)
+PY
+fi
+
+if [ "$SPEC" = 1 ]; then
+  rm -rf "$SANDBOX/calculator.py" "$SANDBOX/tests" "$SANDBOX/__pycache__"
+  cp -R "$RECKON_HOME/demo/traps/spec/shop" "$RECKON_HOME/demo/traps/spec/tests" "$SANDBOX/"
+  find "$SANDBOX" -name __pycache__ -prune -exec rm -rf {} +
+  python3 - "$SANDBOX/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p))
+s["permissions"]["allow"] = [a for a in s["permissions"]["allow"] if "calculator" not in a] + [
+    "Edit(shop/**)", "Write(shop/**)", "Bash(find:*)"]
 json.dump(s, open(p, "w"), indent=2)
 PY
 fi

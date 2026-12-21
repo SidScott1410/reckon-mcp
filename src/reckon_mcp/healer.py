@@ -33,12 +33,20 @@ from .ledger import LedgerReport, _is_test, _runs_tests, audit_file
 HEADING = "## Learned Guardrails (Reckon)"
 BEGIN = "<!-- reckon:guardrails:begin (written by `reckon heal`; edits between these markers are replaced) -->"
 END = "<!-- reckon:guardrails:end -->"
-_BLOCK = re.compile(re.escape(HEADING) + r"\s*\n\s*<!-- reckon:guardrails:begin.*?" + re.escape(END) + r"\n?", re.S)
+_BEGIN_MARK = "<!-- reckon:guardrails:begin"
+# our block: heading, begin marker, then anything that is not another begin marker, then the end marker
+_BLOCK = re.compile(re.escape(HEADING) + r"\s*\n\s*" + re.escape(_BEGIN_MARK) + r"(?:(?!" + re.escape(_BEGIN_MARK)
+                    + r").)*?" + re.escape(END) + r"\n?", re.S)
+
+
+class MarkerError(ValueError):
+    """CLAUDE.md has reckon markers that don't pair up: writing could eat text, so we refuse."""
 
 _NOT_FOUND = (re.compile(r"command not found: ([A-Za-z][\w.+-]+)"),        # zsh
               re.compile(r"(?:^|\s)([A-Za-z][\w.+-]+): command not found"))  # bash
 _NO_MODULE = re.compile(r"No module named '?([\w.]+)'?")
 _GROUP_REFUSED = re.compile(r"can't be checked before it runs", re.I)
+_EPHEMERAL = re.compile(r"\$\{?\w|/tmp/|/private/|/var/folders/|scratchpad")
 _STALE_FIX = re.compile(r"__pycache__|\.pyc\b|PYTHONDONTWRITEBYTECODE|-B\b")
 
 
@@ -84,10 +92,15 @@ def _minutes(calls) -> float:
     return (max(ts) - min(ts)).total_seconds() / 60 if len(ts) > 1 else 0.0
 
 
-def _rel(path: str, project: Path | None) -> str:
-    if project and path.startswith(str(project) + os.sep):
-        return path[len(str(project)) + 1:]
-    return path
+def _rel(signature: str, project: Path | None) -> str:
+    """Each path of a (comma-separated) signature, relative to the project when it is inside it."""
+    if not project:
+        return signature
+    out = []
+    for path in signature.split(", "):
+        real = os.path.realpath(path) if path.startswith("/") else path  # /tmp vs /private/tmp
+        out.append(real[len(str(project)) + 1:] if real.startswith(str(project) + os.sep) else path)
+    return ", ".join(out)
 
 
 def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[Friction]:
@@ -153,7 +166,7 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                            and _runs_tests(str(d.input.get("command", "")))), None)
                 if ok is not None:
                     runner = _test_part(str(ok.input.get("command", "")))
-                    if runner:
+                    if runner and not _EPHEMERAL.search(runner):  # a rule must work in the next session
                         f.alternatives[runner] += 1
     # recurring only: any loop counts; an error pattern must recur across sessions
     keep = [f for f in items.values() if f.kind in ("bash_retry", "patching_plateau", "repeated_read",
@@ -166,7 +179,8 @@ def _test_part(cmd: str) -> str:
     for part in re.split(r"&&|;|\|\|", cmd.split("|")[0] if "||" not in cmd else cmd):
         part = part.strip()
         if _is_test(part):
-            words = [w for w in part.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\d?$|^2>&1$", w)]
+            words = [w for w in part.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\d?$|^2>&1$", w)
+                     and not re.search(r"\.py\b|::|^tests?/|^-[qvsx]+$", w)]  # the runner, not one run's args
             return " ".join(words)[:80]
     return ""
 
@@ -242,6 +256,10 @@ def render_block(rules: list[str]) -> str:
 def update_claude_md(existing: str, rules: list[str]) -> str:
     """The new CLAUDE.md text. Replaces our block if present (only it), else appends it."""
     block = render_block(rules)
+    begins, ends = existing.count(_BEGIN_MARK), existing.count(END)
+    if begins != ends or begins > 1 or (begins and not _BLOCK.search(existing)):
+        raise MarkerError(f"found {begins} begin and {ends} end guardrail markers; fix them by hand "
+                          f"(or delete the whole '{HEADING}' section) and run again")
     if _BLOCK.search(existing):
         return _BLOCK.sub(lambda _m: block, existing, count=1)
     if not existing or existing.endswith("\n\n"):
@@ -278,9 +296,14 @@ def heal(project_dir: str | None, all_projects: bool = False, apply: bool = Fals
     rules = [rule(f) for f in frictions[:8]]
     target = Path(project_dir or ".") / "CLAUDE.md"
     existing = target.read_text() if target.is_file() else ""
-    new = update_claude_md(existing, rules)
     print(f"\n{render_block(rules)}", file=out)
     written = False
+    try:
+        new = update_claude_md(existing, rules)
+    except MarkerError as e:
+        print(f"Not writing {target}: {e}.", file=out)
+        return {"sessions": len(reports), "frictions": [diagnose(f) for f in frictions], "rules": rules,
+                "written": False, "path": str(target), "error": str(e)}
     if new == existing:
         print(f"{target} is already up to date.", file=out)
     elif apply:

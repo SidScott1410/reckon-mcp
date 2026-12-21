@@ -59,7 +59,7 @@ from .ledger import (
     same_failure,
     user_prompt_text,
 )
-from .plateau import PlateauTracker
+from .plateau import PLATEAU_CYCLES, PlateauTracker
 from .pricing import usage_cost_usd
 
 DEFAULT_MAX_FAILURES = 3
@@ -141,7 +141,16 @@ def connect() -> sqlite3.Connection:
     d.mkdir(parents=d == DEFAULT_STATE_DIR, exist_ok=True)
     con = sqlite3.connect(d / "state.sqlite3", timeout=2.0)
     con.executescript(SCHEMA)
+    _migrate(con)
     return con
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """Bring a state file from an older build up to this schema (CREATE IF NOT EXISTS adds no columns)."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(plateau)")}
+    if "trips" not in cols:
+        con.execute("ALTER TABLE plateau ADD COLUMN trips INTEGER NOT NULL DEFAULT 0")
+        con.commit()
 
 
 def _new_cost(con: sqlite3.Connection, sid: str, path: str | None, offset: int) -> tuple[float, int]:
@@ -271,13 +280,8 @@ def record_tool_use(payload: dict) -> dict:
             text = _failure_text(payload)
             excused = _use_allowance(con, sid, payload)
             refused = failed and refused_before_running(text)
-            prow = con.execute("SELECT state, trips FROM plateau WHERE session_id = ?", (sid,)).fetchone()
-            tracker = PlateauTracker.from_dict(json.loads(prow[0]) if prow and prow[0] else None)
-            by_plateau = False
-            if not excused and not refused:
-                by_plateau = tracker.observe(tool, inp, text, failed, n_calls)
-            con.execute("INSERT OR REPLACE INTO plateau VALUES (?,?,?)",
-                        (sid, json.dumps(tracker.as_dict()), (prow[1] if prow else 0) + int(by_plateau)))
+            tracker, by_plateau = _plateau_step(con, sid, payload, tool, inp, text, failed, n_calls,
+                                                observe=not excused and not refused)
             if excused:
                 pass  # a repeat the user asked for: not a failure streak, and not loop spend
             elif refused:
@@ -298,6 +302,10 @@ def record_tool_use(payload: dict) -> dict:
             by_count = counted and streak >= limit_n
             # fire once per streak, on the first call where the failure has repeated and spend is over the limit
             by_spend = streak >= 2 and loop > limit_usd and not spend_held_before
+            # an identical-failure streak that has already tripped owns this loop (as in the ledger)
+            by_plateau = by_plateau and streak < limit_n
+            if by_plateau:
+                con.execute("UPDATE plateau SET trips = trips + 1 WHERE session_id = ?", (sid,))
             tripped = by_count or by_spend or by_plateau
             trips += int(tripped)
             con.execute(
@@ -320,9 +328,39 @@ def record_tool_use(payload: dict) -> dict:
             why = f"the same failure {streak} times in a row ({', '.join(sorted(failed_tools))})"
         else:
             why = f"${loop:.2f} spent while the same failure keeps recurring (limit ${limit_usd:.2f})"
-        msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, text, tracker, by_plateau, streak)
+        # the full brief once per episode; later trips in the same streak or plateau get a reminder
+        repeat = (tracker.flat > PLATEAU_CYCLES) if by_plateau else (by_count and streak > limit_n)
+        if repeat:
+            msg = (f"Reckon circuit breaker: {why}. The Fresh-Eyes brief above still applies: stop editing, "
+                   "read the failing assertion and check the environment before the next change "
+                   "(`get_fresh_eyes_brief` re-reads it from disk).")
+        else:
+            msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, text, tracker, by_plateau,
+                                                                       streak)
     return {"tripped": tripped, "kind": kind, "message": msg, "streak": streak, "loop_usd": loop,
             "total_usd": total}
+
+
+def _plateau_step(con: sqlite3.Connection, sid: str, payload: dict, tool: str, inp: dict, text: str,
+                  failed: bool, n_calls: int, observe: bool) -> tuple[PlateauTracker, bool]:
+    """The plateau rule's state for this call. Its own savepoint: whatever goes wrong here (a state row
+    from another build, an odd payload), the identical-failure and spend rules still run."""
+    try:
+        con.execute("SAVEPOINT plateau_step")
+        row = con.execute("SELECT state, trips FROM plateau WHERE session_id = ?", (sid,)).fetchone()
+        tracker = PlateauTracker.from_dict(json.loads(row[0]) if row and row[0] else None)
+        tracker.root = tracker.root or str(payload.get("cwd") or "")
+        tripped = tracker.observe(tool, inp, text, failed, n_calls) if observe else False
+        con.execute("INSERT OR REPLACE INTO plateau (session_id, state, trips) VALUES (?,?,?)",
+                    (sid, json.dumps(tracker.as_dict()), row[1] if row else 0))
+        con.execute("RELEASE plateau_step")
+        return tracker, tripped
+    except Exception:  # noqa: BLE001
+        con.execute("ROLLBACK TO plateau_step")
+        con.execute("RELEASE plateau_step")
+        if os.environ.get("RECKON_DEBUG"):
+            raise
+        return PlateauTracker(), False
 
 
 def _fresh_eyes(payload: dict, tool: str, inp: dict, text: str, tracker: PlateauTracker, plateau: bool,

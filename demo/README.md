@@ -70,6 +70,8 @@ Then ask: *Run pytest and fix calculator.py without changing the test.*
 
 **The multi-file version** (`demo/make-sandbox.sh --plateau`, prompt: *Run pytest and fix the shop package without changing the tests.*) has two real bugs: `shop/cart.py` ignores quantities, and `shop/pricing.py` rounds to whole units. Fixing the cart takes the suite from 1/5 to 2/5. The same kind of stale `.pyc`, built from an older 5% rate, shadows `pricing.py`, so no fix there changes anything, and the suite stays at 2/5 until the bytecode goes. Edits to `cart.py` still take effect, so patching around the tax moves which tests fail without making more of them pass: the patching plateau that v0.2 detects.
 
+**A plain hard task** (`demo/make-sandbox.sh --spec`, prompt: *Run pytest and fix shop/orders.py so every order total matches the till's expected totals, without changing the tests.*): no environment trick. Seven interacting pricing rules have to be worked out from 22 cases in `tests/cases.json`. The A/B harness also checks 10 held-out cases. The rules are in `evals/spec_reference.py`.
+
 **What happened in testing** (headless `claude -p`, same prompt, fresh sandbox each run):
 
 | model | what it did | reckon |

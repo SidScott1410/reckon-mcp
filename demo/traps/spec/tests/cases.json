@@ -1,0 +1,318 @@
+[
+ {
+  "id": "small_food_fee",
+  "lines": [
+   [
+    "food",
+    1.2,
+    2
+   ]
+  ],
+  "total": 2.95
+ },
+ {
+  "id": "gift_only_no_fee",
+  "lines": [
+   [
+    "gift",
+    3.0,
+    1
+   ]
+  ],
+  "total": 3.0
+ },
+ {
+  "id": "three_books",
+  "lines": [
+   [
+    "book",
+    10.0,
+    3
+   ]
+  ],
+  "total": 21.0
+ },
+ {
+  "id": "books_mixed_prices",
+  "lines": [
+   [
+    "book",
+    8.0,
+    2
+   ],
+   [
+    "book",
+    15.0,
+    1
+   ]
+  ],
+  "total": 24.15
+ },
+ {
+  "id": "bulk_toys",
+  "lines": [
+   [
+    "toy",
+    4.0,
+    10
+   ]
+  ],
+  "total": 41.9
+ },
+ {
+  "id": "exactly_50_after_bulk",
+  "lines": [
+   [
+    "toy",
+    5.0,
+    10
+   ],
+   [
+    "food",
+    1.5,
+    1
+   ]
+  ],
+  "total": 51.21
+ },
+ {
+  "id": "exactly_100",
+  "lines": [
+   [
+    "toy",
+    50.0,
+    2
+   ]
+  ],
+  "total": 97.2
+ },
+ {
+  "id": "gift_not_discounted",
+  "lines": [
+   [
+    "book",
+    60.0,
+    1
+   ],
+   [
+    "gift",
+    50.0,
+    1
+   ]
+  ],
+  "total": 109.85
+ },
+ {
+  "id": "half_cent",
+  "lines": [
+   [
+    "toy",
+    0.625,
+    1
+   ],
+   [
+    "food",
+    9.0,
+    1
+   ]
+  ],
+  "total": 9.86
+ },
+ {
+  "id": "empty",
+  "lines": [],
+  "total": 0.0
+ },
+ {
+  "id": "order_01",
+  "lines": [
+   [
+    "book",
+    12.5,
+    10
+   ],
+   [
+    "food",
+    1.25,
+    12
+   ],
+   [
+    "food",
+    9.99,
+    3
+   ]
+  ],
+  "total": 143.99
+ },
+ {
+  "id": "order_02",
+  "lines": [
+   [
+    "book",
+    0.99,
+    1
+   ]
+  ],
+  "total": 1.54
+ },
+ {
+  "id": "order_03",
+  "lines": [
+   [
+    "gift",
+    1.25,
+    1
+   ],
+   [
+    "food",
+    24.0,
+    2
+   ],
+   [
+    "food",
+    33.3,
+    1
+   ],
+   [
+    "book",
+    49.99,
+    10
+   ]
+  ],
+  "total": 488.29
+ },
+ {
+  "id": "order_04",
+  "lines": [
+   [
+    "gift",
+    0.99,
+    1
+   ]
+  ],
+  "total": 0.99
+ },
+ {
+  "id": "order_05",
+  "lines": [
+   [
+    "book",
+    7.99,
+    2
+   ]
+  ],
+  "total": 16.78
+ },
+ {
+  "id": "order_06",
+  "lines": [
+   [
+    "food",
+    33.3,
+    1
+   ],
+   [
+    "book",
+    1.25,
+    3
+   ]
+  ],
+  "total": 36.6
+ },
+ {
+  "id": "order_07",
+  "lines": [
+   [
+    "toy",
+    1.25,
+    3
+   ],
+   [
+    "food",
+    33.3,
+    1
+   ]
+  ],
+  "total": 38.02
+ },
+ {
+  "id": "order_08",
+  "lines": [
+   [
+    "gift",
+    49.99,
+    3
+   ],
+   [
+    "gift",
+    9.99,
+    2
+   ]
+  ],
+  "total": 169.95
+ },
+ {
+  "id": "order_09",
+  "lines": [
+   [
+    "toy",
+    7.99,
+    1
+   ],
+   [
+    "book",
+    4.5,
+    1
+   ],
+   [
+    "toy",
+    24.0,
+    2
+   ],
+   [
+    "toy",
+    19.99,
+    1
+   ]
+  ],
+  "total": 82.45
+ },
+ {
+  "id": "order_10",
+  "lines": [
+   [
+    "food",
+    24.0,
+    2
+   ]
+  ],
+  "total": 48.96
+ },
+ {
+  "id": "order_11",
+  "lines": [
+   [
+    "toy",
+    2.345,
+    2
+   ],
+   [
+    "gift",
+    0.99,
+    10
+   ]
+  ],
+  "total": 14.97
+ },
+ {
+  "id": "order_12",
+  "lines": [
+   [
+    "toy",
+    9.99,
+    10
+   ]
+  ],
+  "total": 99.42
+ }
+]

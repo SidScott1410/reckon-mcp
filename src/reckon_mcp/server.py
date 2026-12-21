@@ -19,9 +19,9 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from .brief import build_brief
-from .ledger import LedgerReport, audit_file, latest_transcript, parse_transcript
+from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
 from .placement import estimate_frontier
-from .plateau import PlateauTracker
+from .plateau import PLATEAU_CYCLES, PlateauTracker
 from .pricing import tokenprice_available
 from .routing import recommend
 
@@ -125,13 +125,15 @@ def fresh_eyes(project_dir: str | None = None, transcript_path: str | None = Non
     path = Path(transcript_path) if transcript_path else current_transcript()
     traj = parse_transcript(path) if path and path.is_file() else None
     calls = [c for c in (traj.calls if traj else []) if c.has_result and not c.refused]
-    tracker = PlateauTracker()
+    tracker = PlateauTracker(root=(traj.cwd or "") if traj else "")
     for c in calls:
         tracker.observe(c.name, c.input, f"{c.output}\n{c.tail}", c.is_error, c.index)
-    last = next((c for c in reversed(calls) if c.name == "Bash" and c.is_error), None)
+    # the latest failing test run, not a stray failing `grep`
+    last = next((c for c in reversed(calls) if c.name == "Bash" and c.is_error
+                 and _runs_tests(str(c.input.get("command", "")))), None)
     text = f"{last.output}\n{last.tail}" if last else ""
     root = project_dir or (traj.cwd if traj else None) or os.getcwd()
-    if tracker.flat >= 3:
+    if tracker.flat >= PLATEAU_CYCLES:
         b = build_brief(root, text, files=tracker.files, passed=tracker.last_passed, total=tracker.last_total,
                         cycles=tracker.flat)
     else:

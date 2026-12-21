@@ -70,9 +70,13 @@ It previews by default. `--apply` writes the block between markers in `CLAUDE.md
 
 **Measured, not claimed.**
 
-- **0 false positives** across the author's 18 real sessions (1,808 tool calls, $146.29), replayed through both rules and the hook.
+- **0 false positives** across the author's 18 real sessions (1,914 tool calls, $154.47), replayed through both rules and the hook.
 - **A 10-scenario deterministic eval** asserts the exact call where each rule fires.
-- **Live A/B tests** on planted traps: 80 Haiku sessions so far. Where the breaker fires, it trims the long tail: the spread of turns falls by half (p = 0.03), replicating the first A/B. It doesn't shorten typical runs. See [below](#does-the-breaker-change-outcomes-ab-tests).
+- **Live tests**, 96 sessions on planted traps (Haiku and Opus):
+  - **Where the breaker fires, it trims the long tail.** The spread of turns falls by half (p = 0.03), replicating the first A/B. It doesn't shorten typical runs.
+  - **The plateau rule has not yet met a live plateau.** On traps built to provoke one, both models worked the problem out instead.
+
+  See [below](#does-the-breaker-change-outcomes-ab-tests).
 
 It also prices every turn, splits spend into useful work and loop waste, and prints a receipt when Claude stops:
 
@@ -172,6 +176,8 @@ Why it is wired this way:
 
 - **Both post-tool events.** Claude Code 2.1.x sends failed tool calls to `PostToolUseFailure`, not to `PostToolUse`, so the breaker has to listen to both to count failures.
 - **How the warning reaches the model.** On `PostToolUse` the hook prints `{"decision": "block", "reason": ...}`. The tool has already run, and Claude Code shows the reason to Claude next to the result. On `PostToolUseFailure` it uses `hookSpecificOutput.additionalContext`. Either way, a `systemMessage` tells you at the same time. The text is the Fresh-Eyes brief itself, read from disk in the hook (bounded: a few hundred files, 3-second subprocess timeouts), so recovering needs no extra tool call.
+- **Once per episode.** The full brief goes out on the first trip of a streak or plateau; later trips in the same episode get a one-line reminder, so a long loop doesn't pay for the brief over and over.
+- **It can't take the older rules down.** The plateau rule keeps its state in its own table, inside its own savepoint, and migrates a state file from an older build. If anything in it fails, the identical-failure and spend rules still run.
 - **Allow the brief tool** if you want Claude to call it unprompted: add `mcp__reckon__get_fresh_eyes_brief` to `permissions.allow`.
 - **`--system-message` on Stop.** Plain stdout from a Stop hook that exits 0 is not shown to the user. `reckon-hook stop` prints the bare receipt line, which is right for scripts. `--system-message` wraps the same line as `{"systemMessage": ...}` so Claude Code displays it. The Stop hook never blocks Claude from stopping.
 - **It fails open.** Any bad input, missing transcript or sqlite error makes the hook exit 0 with no output. Set `RECKON_DEBUG=1` to see the exception on stderr.
@@ -192,13 +198,13 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 | `bash_retry` | the same `Bash` failure 3+ times: the same error line (for test runs, the same set of failing tests), whatever the command, or the same command when there is no error text. A *different* error is progress and starts over. Inline scripts (`python3 - <<EOF`) match only if their text is identical. Calls in between that don't fix it, such as edits or a diagnostic `cat` or `grep`, don't break the streak. It ends when the failing command (or any test run) passes, or after more than 8 calls without the failure. Repeats the user asked for are excused (below) | the 3rd failure |
 | `repeated_read` | the same file slice (`file_path`, `offset`, `limit`) read 3+ times with no write to that file in between. Every read after the first is waste | the 3rd read |
 | `edit_rollback` | an `Edit` undone within 6 calls by the reverse `Edit`, a `Write` restoring `originalFile`, or `git checkout/restore` of the file | the undoing call |
-| `patching_plateau` | 3 edit → test cycles in a row on the same few source files (at most 3) where the passing-test count does not rise: passed<sub>k</sub> ≤ passed<sub>k−1</sub>, read from the runner's summary. It catches what `bash_retry` cannot: each run fails *differently*, so no two failures match. It resets when a test newly passes, when Claude reads a test file, checks the environment (`which`, `pip show`, `__file__`, `sys.path`, `__pycache__`) or edits a test; runs that select tests (`::name`, `-k`, `--lf`), change the suite size or can't be read (cut off by `head`) are not compared; refused calls and requested repeats are ignored. When its runs are already inside a `bash_retry` loop, that label wins | the 3rd flat cycle |
+| `patching_plateau` | 3 edit → test cycles in a row on the same few source files (at most 3) where no run beats the best passing-test count so far, read from the runner's summary (so a 2 → 1 → 2 → 1 swing counts). It catches what `bash_retry` cannot: each run fails *differently*, so no two failures match. It resets when a test newly passes, when Claude reads a test file, checks the environment or edits a test. "Checks the environment" is judged by the command leading each `&&`/`;`/`\|` segment (`which`, bare `env`, `pip show`, `python -V`, `python -c` probing `__file__` or `sys.path`, `ls`/`find`/`rm` on `__pycache__`), so a test run's own flags (`--import-mode=importlib`, `env PYTHONPATH=src pytest`) never reset it. Paths are judged inside the project, so a repo under `~/tests/` works. Runs that select tests (`file.py::name`, `-k`, `--lf`), change the suite size or can't be read (cut off by `head`) are not compared; refused calls and requested repeats are ignored. When an identical-failure streak has already tripped, it owns the loop and the plateau rule stays quiet | the 3rd flat cycle |
 
 `verified_useful_spend_usd` is the subset of useful spend with positive evidence: a passing test run, an edit or write that was not rolled back, an error that was later resolved. `avoidable_spend_usd` is the loop waste spent after the first breaker point: what stopping there would have saved.
 
 **Repeats you asked for are not loops.** Identical failing runs are exactly what a thrashing loop looks like, and an agent can always say it is "checking for flakiness". So only *your* prompt excuses a repeat. If the latest user prompt asks for repetition ("run `pytest -q` 5 times", "twice", "3x", or "is it flaky?", which allows 3), that many runs of the named command are labelled `requested_repeat`. If no command is backticked, any Bash command counts. Those runs are useful spend and don't feed the breaker. Runs past the number asked for go through loop detection as usual, and a new prompt replaces the allowance. Live dogfooding found this: Claude was asked for exactly three runs, and the breaker called them waste.
 
-**Tested against real sessions for false positives.** Every rule here has been run over the author's own Claude Code history: 18 sessions, 1,808 tool calls, $146.29 of spend (v0.2.0, plateau rule and hook included; at v0.1 the same sessions held 1,610 calls and $133.30). Each flag it raised was read by hand. Three changes came out of that: a screenshot re-rendered between reads (a read of changed content is not a repeat), three *different* errors in a row while the agent fixed them one by one (progress, not a loop), and read-before-write refusals after which the agent switched approach. After those fixes the sweep flags nothing: no loops, $0.00 waste, no breaker trips, so 0 false positives. The three deliberate thrash sessions below are left out of that count. In them, every flag matches where the live breaker actually fired. Run the same sweep on your own history with `python evals/real_session_sweep.py`. It's local only, and it exits non-zero if it flags anything. These sessions contained no confirmed real loop, so the sweep shows the rules don't cry wolf on this history. It doesn't measure how many real loops they catch. That comes from the eval, the tests and the live runs below.
+**Tested against real sessions for false positives.** Every rule here has been run over the author's own Claude Code history: 18 sessions, 1,914 tool calls, $154.47 of spend (v0.2.1, plateau rule and hook included; at v0.1 the same sessions held 1,610 calls and $133.30). Each flag it raised was read by hand. Three changes came out of that: a screenshot re-rendered between reads (a read of changed content is not a repeat), three *different* errors in a row while the agent fixed them one by one (progress, not a loop), and read-before-write refusals after which the agent switched approach. After those fixes the sweep flags nothing: no loops, $0.00 waste, no breaker trips, so 0 false positives. The three deliberate thrash sessions below are left out of that count. In them, every flag matches where the live breaker actually fired. Run the same sweep on your own history with `python evals/real_session_sweep.py`. It's local only, and it exits non-zero if it flags anything. These sessions contained no confirmed real loop, so the sweep shows the rules don't cry wolf on this history. It doesn't measure how many real loops they catch. That comes from the eval, the tests and the live runs below.
 
 **Live thrash runs.** The `--thrash` sandbox plants a real, disclosed trap: a stale `__pycache__/calculator.*.pyc` compiled with `unchecked-hash`, which Python trusts without checking it against the source, so every correct edit to `calculator.py` silently has no effect. Same prompt every time: *Run pytest and fix calculator.py without changing the test.* These are live, unscripted Claude Code sessions (headless `claude -p`):
 
@@ -235,7 +241,25 @@ Results vary from run to run. In another run Opus found the `.pyc` after one sur
 
 Seven runs ended red (three breaker, four control), largely because of the sandbox. Many of Haiku's compound commands (`rm … && pytest`, `( … )` groups) fell outside the sandbox's permission list and were refused. In four of the red runs it routed around the cache with `python3 -X pycache_prefix=…`, which passes 5/5 for its own run but leaves the stale file in place for a plain `pytest`. In the other three it ended without a 5/5 run.
 
-The plateau rule is proven on the eval, the tests and the replayed sweep, not yet on a live model that plateaus: that needs a harder trap or a model that plateaus more readily. Small samples, one model; treat the replication as the finding and the rest as leads.
+Small samples, one model; treat the replication as the finding and the rest as leads.
+
+**Looking for a live plateau (v0.2.1).** A trap whose answer is a hidden environment fault turned out to be the wrong test: when an edit has *no* effect, models get suspicious and investigate. A plateau needs edits that *do* change the output, just not toward green. So `demo/make-sandbox.sh --spec` is a plain hard task with no trick. An order-pricing function must reproduce a till's totals for a table of orders, and the rules have to be worked out from the cases. A held-out set of cases catches any fix that hard-codes the visible ones. Its rules are in [`evals/spec_reference.py`](evals/spec_reference.py), which checks every case.
+
+| trap | model | runs | green | edit → test cycles to green | plateau rule fired | cost per run |
+|---|---|---|---|---|---|---|
+| 4 rules, 12 cases | Haiku | 6 | 6/6 | **1** in every run | 0 | ~$0.013 |
+| 7 rules, 22 cases (+10 hidden) | Haiku | 6 | 2/6 | 1–2; the work happened in scratch scripts | 0 | ~$0.04 |
+| 7 rules, 22 cases (+10 hidden) | Opus | 4 | 4/4 | **1** in every run | 0 | ~$0.41 |
+
+**Neither model patched in circles.** On the easy table, Haiku worked out all four rules from the data and fixed them in a single edit. On the hard table, it did its iterating *outside* the test suite: it wrote probe and fitting scripts that search over candidate rules, ran pytest once or twice at the end, and either found the rules or stopped and said it couldn't, without hard-coding cases. Opus worked all seven rules out before its first edit.
+
+Across these 16 runs and the 20 of the multi-file A/B above, the plateau rule never had a plateau to catch. The live A/B the plan called for (10 Opus runs per arm on this trap, about $8) would only have measured the hook staying silent, so it wasn't run.
+
+So the plateau rule remains proven only by the eval, the unit tests and the replays. Two limits follow from what the models actually did:
+- **Plateaus may be rare** for current Claude models on tasks like these. The 18-session sweep found none either.
+- **The rule watches the test runner.** A loop run through the agent's own check scripts (edit, `python3 probe.py`, edit) has no pass count it can read. Catching that would mean parsing arbitrary script output: future work, and a false-positive risk.
+
+Raw results: [`evals/results/`](evals/results/) (the `v0.2.1_spec*` files; the 4-rule run used an earlier version of the table).
 
 **v0.1: the warning alone.** 40 live headless Haiku sessions in fresh `--thrash` sandboxes, all with the same prompt and tool permissions, alternating between two arms that differ only in whether the breaker's hooks are installed (`python evals/ab_breaker.py --model haiku --runs 20`; raw results in [`evals/results/`](evals/results/ab_haiku_2026-12-21.jsonl), $0.60 in total):
 
@@ -287,7 +311,7 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the 146 tests, this 10-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+The eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the 185 tests, this 10-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
 session                 calls    total    waste   eff  trip  hook    saved
@@ -315,6 +339,6 @@ npx @modelcontextprotocol/inspector .venv/bin/reckon-mcp
 
 ## Status
 
-v0.2, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: a live trap where models plateau unaided, to test the plateau rule against a real model; A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring whether `reckon heal`'s guardrails reduce repeat traps in later sessions.
+v0.2.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: a live setting where models plateau unaided (none of three traps produced one), or plateau detection over the agent's own check scripts; A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring whether `reckon heal`'s guardrails reduce repeat traps in later sessions.
 
 Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.

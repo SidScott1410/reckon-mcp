@@ -122,3 +122,40 @@ def test_mcp_tool_reports_a_plateau(tmp_path):
         s.call("Bash", {"command": "pytest -q"}, _shop_run(f), is_error=True)
     b = fresh_eyes(project_dir=str(tmp_path), transcript_path=str(s.write(tmp_path / "s.jsonl")))
     assert b["instruction"].startswith("Stop patching `/w/shop/pricing.py`. Your last 3 edits")
+
+
+def test_failing_tests_with_classes_and_spaced_params():
+    out = "FAILED tests/test_x.py::TestB::test_c[a b] - assert 1\nFAILED tests/test_x.py::TestB::test_c[c] - x\n"
+    assert failing_tests(out) == [("tests/test_x.py", "TestB::test_c")]
+
+
+def test_find_test_source_honours_the_class(tmp_path):
+    (tmp_path / "test_x.py").write_text("class TestA:\n    def test_c(self):\n        assert 'a'\n\n\n"
+                                        "class TestB:\n    def test_c(self):\n        assert 'b'\n")
+    assert "'b'" in find_test_source(tmp_path, "test_x.py", "TestB::test_c")[1]
+    assert "'a'" in find_test_source(tmp_path, "test_x.py", "TestA.test_c")[1]
+
+
+def test_broken_symlink_does_not_break_the_brief(tmp_path):
+    root = project(tmp_path)
+    (root / "shop" / "ghost.py").symlink_to(root / "nowhere.py")
+    pyc = root / "shop" / "__pycache__" / "ghost.cpython-312.pyc"
+    py_compile.compile(str(root / "shop" / "pricing.py"), cfile=str(pyc),
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+    assert build_brief(root, PYTEST_OUT)["text"]
+
+
+def test_venv_on_path_through_a_symlinked_tmp(tmp_path, monkeypatch):
+    import venv
+    root = project(tmp_path)
+    venv.create(root / ".venv", symlinks=True, with_pip=False)
+    monkeypatch.setenv("PATH", f"{root / '.venv' / 'bin'}:/usr/bin:/bin")
+    assert "it is the `python` on PATH" in build_brief(root, PYTEST_OUT)["text"]
+
+
+def test_mcp_tool_skips_a_failing_grep(tmp_path):
+    s = Session("bbbbbbbb-fresh").user("Fix it.")
+    s.call("Bash", {"command": "python -m pytest -q"}, f"Exit code 1\n{PYTEST_OUT}", is_error=True)
+    s.call("Bash", {"command": "grep -rn nothing ."}, "Exit code 1", is_error=True)
+    b = fresh_eyes(project_dir=str(project(tmp_path / "r")), transcript_path=str(s.write(tmp_path / "s.jsonl")))
+    assert b["last_failure_command"] == "python -m pytest -q" and b["failing_tests"]

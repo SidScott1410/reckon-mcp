@@ -351,7 +351,7 @@ def latest_transcript(root: Path | None = None) -> Path | None:
     root = root or default_transcript_dir()
     if not root.exists():
         return None
-    files = [p for p in root.rglob("*.jsonl") if p.is_file()]
+    files = [p for p in root.rglob("*.jsonl") if p.is_file() and "subagents" not in p.parts]
     return max(files, key=lambda p: p.stat().st_mtime) if files else None
 
 
@@ -497,7 +497,8 @@ def _is_test(cmd: str) -> bool:
 _NOT_A_TEST_RUN = re.compile(r"(?:^|\s)(?:--co|--collect-only|--trace-config|--fixtures|--markers|--version|--help)\b"
                              r"|--rootdir[= ]")
 # Test commands that select some tests: their failing set is a subset of the suite's, not a new one.
-_SELECTS_TESTS = re.compile(r"\S::\w|\s-k[\s=]|--deselect\b|--lf\b|--last-failed\b")
+# a node id (`tests/test_a.py::test_x`, `tests::Case`), not `-W error::DeprecationWarning`
+_SELECTS_TESTS = re.compile(r"\S\.py::\w|\s-k[\s=]|--deselect\b|--lf\b|--last-failed\b")
 
 
 def _runs_tests(cmd: str) -> bool:
@@ -715,7 +716,7 @@ def classify(traj: Trajectory) -> list[Loop]:
     # 4. patching plateaus: edit -> test cycles that never raise the pass count (see plateau.py)
     from .plateau import PlateauTracker
 
-    tracker, episode, trip = PlateauTracker(), None, None
+    tracker, episode, trip = PlateauTracker(root=traj.cwd or ""), None, None
 
     def close_plateau() -> None:
         nonlocal episode, trip

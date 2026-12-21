@@ -126,3 +126,36 @@ def test_cli(tmp_path, capsys):
     r = repo(tmp_path)
     assert main(["heal", "--project-dir", str(r), "--transcripts", str(projects_dir(tmp_path))]) == 0
     assert "reckon heal: 0 sessions" in capsys.readouterr().out
+
+
+def test_unpaired_markers_refuse_instead_of_eating_text(tmp_path):
+    r = repo(tmp_path)
+    for i in range(2):
+        write_session(tmp_path, python_not_found(f"nf{i}-0000"), r)
+    md = r / "CLAUDE.md"
+    md.write_text(f"# P\n\n{HEADING}\n\n{BEGIN}\n- old rule\n\n## My notes\n\nkeep me\n")  # END deleted by hand
+    res, out = run_heal(tmp_path, r, apply=True)
+    assert not res["written"] and "Not writing" in out and "keep me" in md.read_text()
+    res, out = run_heal(tmp_path, r, apply=True)
+    assert md.read_text().count("keep me") == 1
+
+
+def test_ephemeral_runners_are_not_suggested(tmp_path):
+    r = repo(tmp_path)
+    for i in range(2):
+        s = Session(f"nm{i}-0000").user("Test it.")
+        s.call("Bash", {"command": "python3 -m pytest -q"}, "Exit code 1\nNo module named 'yaml'", is_error=True)
+        s.call("Bash", {"command": "$S/venv/bin/python -m pytest -q tests/test_a.py"}, "3 passed in 0.1s")
+        write_session(tmp_path, s, r)
+    res, _ = run_heal(tmp_path, r)
+    assert res["rules"] and all("$S" not in x for x in res["rules"])
+
+
+def test_every_path_in_a_signature_is_made_relative(tmp_path):
+    from pathlib import Path
+
+    from reckon_mcp.healer import _rel
+    proj = Path(os.path.realpath(tmp_path))
+    sig = f"{proj}/shop/cart.py, {proj}/shop/pricing.py"
+    assert _rel(sig, proj) == "shop/cart.py, shop/pricing.py"
+    assert _rel("/elsewhere/a.py", proj) == "/elsewhere/a.py"

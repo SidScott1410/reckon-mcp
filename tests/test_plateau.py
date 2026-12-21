@@ -152,3 +152,87 @@ def test_hook_trips_with_the_fresh_eyes_brief(tmp_path):
     assert "Stop patching `/work/demo/shop/cart.py`, `/work/demo/shop/pricing.py`. Your last 3 edits did not " \
            "move the passing tests (1/4)." in ctx
     assert "Environment:" in ctx and "git diff --stat" in ctx
+
+
+# ---- regressions from the v0.2.0 review
+
+
+@pytest.mark.parametrize("cmd", [
+    "python -m pytest -q --import-mode=importlib",
+    "env PYTHONPATH=src python -m pytest -q",
+    "python -m pytest -q -W error::DeprecationWarning",
+    "cd /w && python -m pytest -q",
+    "python -m pytest -q && git commit -qm 'fix which bug'",
+])
+def test_ordinary_test_commands_are_compared_and_never_reset(cmd):
+    t = PlateauTracker()
+    run(t, "ab", cmd=cmd)
+    tripped = [edit(t) or run(t, f, cmd=cmd) for f in ("ac", "bc", "abc")]
+    assert tripped == [False, False, True]
+
+
+@pytest.mark.parametrize("cmd,looking", [
+    ("which python3 pytest", True), ("command -v pytest", True), ("env", True), ("env | grep PY", True),
+    ("pip show pytest", True), ("python3 -m pip list", True), ("python3 -V", True), ("pytest --version", True),
+    ("ls -la shop/__pycache__", True), ("find . -name '*.pyc'", True), ("cat tests/test_shop.py", True),
+    ("grep -n tax tests/test_shop.py", True), ("cd /w && sed -n 1,40p tests/test_shop.py", True),
+    ("python -c 'import shop.pricing as p; print(p.__file__)'", True),
+    ("env PYTHONPATH=src pytest", False), ("pytest --import-mode=importlib", False), ("cat shop/cart.py", False),
+    ("git commit -m 'fix which bug'", False), ("python -m pytest -q", False), ("grep -rn TAX shop", False),
+])
+def test_looks(cmd, looking):
+    from reckon_mcp.plateau import looks
+    assert looks(cmd) is looking
+
+
+def test_project_under_a_tests_folder():
+    root = "/Users/me/tests/proj"
+    t = PlateauTracker(root=root)
+    run(t, "ab")
+    for f in ("ac", "bc"):
+        t.observe("Edit", {"file_path": f"{root}/shop/cart.py"}, "Updated.", False)
+        run(t, f)
+    t.observe("Edit", {"file_path": f"{root}/shop/cart.py"}, "Updated.", False)
+    assert run(t, "abc")
+    assert is_test_file(f"{root}/tests/test_shop.py", root) and not is_test_file(f"{root}/shop/cart.py", root)
+
+
+def test_a_swinging_count_is_still_a_plateau():
+    t = PlateauTracker()
+    run(t, "ab")  # 2/4: the best so far
+    results = [edit(t) or run(t, f) for f in ("abc", "ab", "abc")]  # 1, 2, 1: never beats 2
+    assert results == [False, False, True]
+
+
+def test_state_from_another_version_is_tolerated():
+    t = PlateauTracker.from_dict({"flat": 2, "cycles": 9, "last_passed": 1, "last_total": 4})
+    assert t.flat == 2 and t.best_passed is None
+
+
+def test_counts_with_reruns_and_colour():
+    assert parse_test_counts("\x1b[31m1 failed\x1b[0m, \x1b[32m3 passed\x1b[0m, 1 rerun in 0.1s") == (3, 4)
+
+
+def test_hook_survives_an_old_plateau_table(tmp_path, monkeypatch):
+    import sqlite3
+
+    from reckon_mcp.synthetic import bash_retry_loop
+    monkeypatch.setenv("RECKON_STATE_DIR", str(tmp_path / "st"))
+    (tmp_path / "st").mkdir()
+    con = sqlite3.connect(tmp_path / "st" / "state.sqlite3")
+    con.execute("CREATE TABLE plateau (session_id TEXT PRIMARY KEY, state TEXT)")  # a dev build's schema
+    con.execute("INSERT INTO plateau VALUES (?, ?)", ("33333333-bash-retry", '{"bogus": 1, "flat": "x"}'))
+    con.commit()
+    con.close()
+    s = bash_retry_loop()
+    fired = [i for i, p in enumerate(s.replay(tmp_path / "t.jsonl"))
+             if hooks.hook_output(p, hooks.record_tool_use(p))]
+    assert fired and fired[0] == 5  # the v0.1 rule still fires where it always did
+
+
+def test_repeat_trips_get_a_reminder_not_the_whole_brief(tmp_path):
+    from reckon_mcp.synthetic import bash_retry_loop
+    msgs = [hooks.hook_output(p, hooks.record_tool_use(p)) for p in bash_retry_loop().replay(tmp_path / "t.jsonl")]
+    texts = [m["hookSpecificOutput"]["additionalContext"] for m in msgs if m]
+    assert len(texts) >= 2 and "Environment:" in texts[0]
+    assert all("still applies" in t and "Environment:" not in t for t in texts[1:])
