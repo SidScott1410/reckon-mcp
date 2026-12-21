@@ -107,8 +107,9 @@ _refreshed = False
 def _maybe_refresh(tokenprice) -> None:
     """RECKON_PRICES=live pulls the hourly feed once per process. Off by default: offline first.
 
-    A pip install of tokenprice from git carries no snapshot (its prices/ directory sits outside
-    the package), so without a refresh it has no records and lookup falls through to BUILTIN.
+    Without a refresh tokenprice reads the snapshot bundled in its package. Installs of tokenprice
+    from before its commit e518742 carry no snapshot, so they have no records and lookup falls
+    through to BUILTIN.
     """
     global _refreshed
     if _refreshed or os.environ.get("RECKON_PRICES", "").lower() != "live":

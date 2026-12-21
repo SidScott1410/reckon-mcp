@@ -1,6 +1,12 @@
 # reckon-mcp
 
-**Claude Code can see your files, your tests and your git history, but not what it is spending or whether that spend is buying anything. reckon-mcp gives it that sense.** It prices every turn from the session transcript and splits the spend into useful work and loop waste. When a session thrashes, it trips a circuit breaker and tells the model to stop and audit itself.
+**Autonomous agents need economic proprioception: a live sense of what they are spending and whether that spend is buying finished work ([THESIS.md](THESIS.md)). reckon-mcp gives Claude Code that sense as one local MCP server plus two hooks, so it can see its own burn rate, catch itself thrashing, and stop before a loop wastes your budget.**
+
+<!-- Demo: record it with demo/demo.tape (see demo/README.md), then uncomment:
+![Reckon MCP Demo](assets/demo.gif)
+-->
+
+Claude Code can see your files, your tests and your git history, but not what it is spending. reckon-mcp prices every turn from the session transcript and splits the spend into useful work and loop waste. When a session thrashes, it trips a circuit breaker and tells the model to stop and audit itself.
 
 One local MCP server plus two Claude Code hooks, built from three small open-source primitives:
 
@@ -15,7 +21,6 @@ $ reckon-hook stop < hook.json
 Reckon Summary: $0.77 total | $0.42 useful work (55% efficiency) | $0.35 loop waste
 ```
 
-See [THESIS.md](THESIS.md) for why this matters: agents need a served-token meter, not just a token counter.
 
 ## What it exposes
 
@@ -30,28 +35,35 @@ See [THESIS.md](THESIS.md) for why this matters: agents need a served-token mete
 
 ## Install
 
+reckon-mcp is installed from GitHub, into a venv of its own (Python 3.11 or newer):
+
+```bash
+python3 -m venv ~/.venvs/reckon-mcp
+~/.venvs/reckon-mcp/bin/pip install git+https://github.com/SidScott1410/reckon-mcp.git
+```
+
+> **Do not `pip install agentcost` or `pip install agent-cost`.** `agent-cost` is not on PyPI, and the PyPI package called `agentcost` is an unrelated project by someone else. reckon-mcp does not need it. If you want the optional live price feed and agent-cost, install them from GitHub through the `live` extra:
+>
+> ```bash
+> ~/.venvs/reckon-mcp/bin/pip install "reckon-mcp[live] @ git+https://github.com/SidScott1410/reckon-mcp.git"
+> ```
+
+For development (tests, eval, demo), clone it instead:
+
 ```bash
 git clone https://github.com/SidScott1410/reckon-mcp && cd reckon-mcp
-python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]'
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
-
-Optional: install the live price feed and agent-cost from GitHub. Neither is on PyPI. **The PyPI package called `agentcost` is an unrelated project**, so do not `pip install agentcost`.
-
-```bash
-pip install -e '.[live]'
-```
-
-Python 3.11 or newer. `mcp` is pinned below 2.0 because mcp 2.x renamed `FastMCP` to `MCPServer`.
+ `mcp` is pinned below 2.0 because mcp 2.x renamed `FastMCP` to `MCPServer`.
 
 ## Wire it into Claude Code
 
-Use absolute paths to the venv's scripts. Hooks and MCP servers run outside your shell's activated venv. Below, replace `/path/to/reckon-mcp` with your clone.
+Use absolute paths to the venv's scripts. Hooks and MCP servers run outside your shell's activated venv. Below, replace `/path/to/venv` with that venv: `$HOME/.venvs/reckon-mcp` if you followed the install above, or `<clone>/.venv` for a development checkout.
 
 **1. The MCP server.** Project scope writes `.mcp.json` in the project root. Claude Code reads MCP servers from there, not from `.claude/settings.json`.
 
 ```bash
-claude mcp add --scope project reckon -- /path/to/reckon-mcp/.venv/bin/reckon-mcp
+claude mcp add --scope project reckon -- /path/to/venv/bin/reckon-mcp
 ```
 
 or write `.mcp.json` yourself:
@@ -60,7 +72,7 @@ or write `.mcp.json` yourself:
 {
   "mcpServers": {
     "reckon": {
-      "command": "/path/to/reckon-mcp/.venv/bin/reckon-mcp",
+      "command": "/path/to/venv/bin/reckon-mcp",
       "args": []
     }
   }
@@ -75,13 +87,13 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook stop --system-message", "timeout": 30 }] }
+      { "hooks": [{ "type": "command", "command": "/path/to/venv/bin/reckon-hook stop --system-message", "timeout": 30 }] }
     ]
   }
 }
@@ -138,7 +150,7 @@ One sanity check on real data: for one 583-turn Claude Opus 5.5 session on the a
 | `berth-placement`, or its API changed | a vendored copy of berth 0.8.0's priors and roofline for the four accelerators, `engine: vendored berth 0.8.0 priors`. A test checks the copy matches the installed berth to 1e-9 |
 | a transcript | the health resource returns `status: no_transcript`; the Stop hook falls back to the spend the post-tool hook accumulated |
 
-`RECKON_PRICES=builtin` pins prices to the snapshot (the tests and eval use it). `RECKON_PRICES=live` makes tokenprice pull its hourly feed from GitHub once per process. Without it, a git install of tokenprice has no local records, because its `prices/` snapshot is outside the Python package, so prices come from the built-in snapshot. The breaker thresholds are `RECKON_MAX_FAILURES` (default 3) and `RECKON_LOOP_USD` (default 1.50). Hook state lives in `RECKON_STATE_DIR` (default `~/.reckon-mcp/state.sqlite3`). The post-tool hook reads only the new tail of the transcript on each call, so its cost does not grow with the session.
+`RECKON_PRICES=builtin` pins prices to the snapshot (the tests and eval use it). `RECKON_PRICES=live` makes tokenprice pull its hourly feed from GitHub once per process. Without it, tokenprice reads the price snapshot bundled in its package at install time (tokenprice installs before `e518742` shipped without one; reckon-mcp then falls back to its built-in snapshot). The breaker thresholds are `RECKON_MAX_FAILURES` (default 3) and `RECKON_LOOP_USD` (default 1.50). Hook state lives in `RECKON_STATE_DIR` (default `~/.reckon-mcp/state.sqlite3`). The post-tool hook reads only the new tail of the transcript on each call, so its cost does not grow with the session.
 
 ## Run the tests and the eval
 
@@ -162,6 +174,8 @@ edit_rollback         8   0.6304   0.2802   56%     3     -   0.1401
 ```
 
 `trip` is where the ledger's breaker fires; `hook` is where the live hook fired when the session was replayed through it with the transcript growing call by call. The hook only watches failures and loop spend. Read loops and rollbacks are caught by `audit_agent_trajectory`, not by the hook. Because the sessions are synthetic, this eval shows the detector does what it claims on known patterns. It says nothing about how often real sessions loop.
+
+To watch the circuit breaker, audit and receipt in a throwaway project, see [demo/README.md](demo/README.md).
 
 To check the server by hand:
 
