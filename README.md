@@ -2,9 +2,9 @@
 
 **Autonomous agents need economic proprioception: a live sense of what they are spending and whether that spend is buying finished work ([THESIS.md](THESIS.md)). reckon-mcp gives Claude Code that sense as one local MCP server plus two hooks, so it can see its own burn rate, catch itself thrashing, and stop before a loop wastes your budget.**
 
-<!-- Demo: record it with demo/demo.tape (see demo/README.md), then uncomment:
 ![Reckon MCP Demo](assets/demo.gif)
--->
+
+<sub>Replay of the circuit breaker in the dogfood sandbox: real failing tests, real hook, real audit; the agent's turns are scripted at a fixed $0.07 each. Re-record with `vhs demo/demo.tape` (see [demo/README.md](demo/README.md)).</sub>
 
 Claude Code can see your files, your tests and your git history, but not what it is spending. reckon-mcp prices every turn from the session transcript and splits the spend into useful work and loop waste. When a session thrashes, it trips a circuit breaker and tells the model to stop and audit itself.
 

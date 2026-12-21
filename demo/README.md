@@ -32,7 +32,7 @@ brew install asciinema agg
 demo/record-asciinema.sh           # writes assets/demo.cast and assets/demo.gif
 ```
 
-Then uncomment the `![Reckon MCP Demo](assets/demo.gif)` line at the top of the main README.
+The main README shows `assets/demo.gif` at the top.
 
 ## 3. Live test in a real Claude Code session
 

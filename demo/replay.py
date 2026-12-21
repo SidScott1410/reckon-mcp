@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -36,6 +37,12 @@ TEST_CMD = "python3 -m unittest"
 PAUSE = float(os.environ.get("DEMO_PAUSE", "1.0"))
 
 DIM, BOLD, RED, YEL, GRN, CYN, RST = "\033[2m", "\033[1m", "\033[31m", "\033[33m", "\033[32m", "\033[36m", "\033[0m"
+
+
+def wrap(text: str, indent: str = "    ", width: int = 104) -> str:
+    """Wrap at word boundaries so the recording never splits a word across lines."""
+    return textwrap.fill(text, width=width, subsequent_indent=indent, break_long_words=False,
+                         break_on_hyphens=False)
 
 
 def say(text: str = "", pause: float = 0.0) -> None:
@@ -74,22 +81,23 @@ def main() -> int:
             data = json.loads(out)
             msg = data.get("hookSpecificOutput", {}).get("additionalContext") or data.get("reason", "")
             say(f"  {YEL}{BOLD}⚠ reckon-hook:{RST} {YEL}{data.get('systemMessage', '')}{RST}", 0.4)
-            say(f"  {YEL}→ to Claude: {msg[:150]}{'…' if len(msg) > 150 else ''}{RST}", 1.6)
+            say(f"  {YEL}{wrap('→ to Claude: ' + textwrap.shorten(msg, 190, placeholder=' …'))}{RST}", 1.6)
         else:
             say(f"  {DIM}reckon-hook: ok{RST}", 0.5)
 
     say(f"\n{BOLD}❯ mcp__reckon__audit_agent_trajectory{RST}(window_minutes=30)", 0.5)
     report = audit(30, transcript_path=str(transcript))
     summ = report["summary"]
-    say(f"  total ${summ['total_spend_usd']:.2f} · waste ${summ['wasted_spend_usd']:.2f} · "
+    say(f"  spend so far ${summ['total_spend_usd']:.2f} · waste ${summ['wasted_spend_usd']:.2f} · "
         f"efficiency {summ['efficiency_ratio']:.0%}")
     for lp in report["loops"]:
         calls = ", ".join(f"#{i + 1}" for i in lp["call_indices"])
         say(f"  {CYN}loop {lp['kind']}: calls {calls} · ${lp['waste_usd']:.2f} waste · "
             f"breaker at #{lp['trip_index'] + 1}{RST}")
-    say(f"  {GRN}advice: {report['recovery_advice'][0][:140]}{RST}", 2.0)
+    say(f"  {GRN}{wrap('advice: ' + textwrap.shorten(report['recovery_advice'][0], 185, placeholder=' …'))}{RST}", 2.0)
 
     s.respond("Stopping to re-plan before touching calculator.py.")
+    say(f"\n{DIM}Claude replies once more and ends its turn; the Stop hook prints the receipt:{RST}", 0.3)
     s.write(transcript)
     receipt = hook(["stop"], {"session_id": s.session_id, "transcript_path": str(transcript),
                               "hook_event_name": "Stop"}, state)
