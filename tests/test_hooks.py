@@ -246,3 +246,15 @@ def test_a_passing_test_run_ends_the_streak(tmp_path):
     _bash(s, "pytest -q test_calculator.py::test_div", "1 passed in 0.01s", err=False)
     _bash(s, "pytest -q", fail)
     assert _hook_fires(s, tmp_path) == []
+
+
+def test_a_refused_call_does_not_fire_or_reset_the_breaker(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("21212121-refused-hook").user("Run pytest and fix calculator.py.")
+    fail = "FAILED tests/t.py::test_add - assert 0 == 4"
+    refused = "rm in '/w/__pycache__/c.pyc' needs approval."
+    for _ in range(3):
+        _bash(s, "pytest -q", fail)
+    _bash(s, "rm __pycache__/c.pyc", refused)
+    _bash(s, "pytest -q", fail)
+    assert _hook_fires(s, tmp_path) == [2, 4]

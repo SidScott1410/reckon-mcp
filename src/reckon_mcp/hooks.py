@@ -52,6 +52,7 @@ from .ledger import (
     failure_target,
     format_receipt,
     masked_test_failure,
+    refused_before_running,
     requested_repeats,
     resolves,
     same_failure,
@@ -246,8 +247,11 @@ def record_tool_use(payload: dict) -> dict:
             spend_held_before = streak >= 2 and loop > _loop_usd()
             if streak and n_calls - last_call - 1 > LOOP_MAX_GAP:  # the failure stopped recurring
                 streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
+            counted = False  # did this call add to the failure streak?
             if _use_allowance(con, sid, payload):
                 pass  # a repeat the user asked for: not a failure streak, and not loop spend
+            elif failed and refused_before_running(_failure_text(payload)):
+                pass  # refused before it ran (permissions): not an attempt; the streak stands as it was
             elif failed:
                 this = [tool, failure_target(tool, inp), error_signature(_failure_text(payload))]
                 if streak and last_failure and same_failure(tuple(last_failure), tuple(this)):
@@ -255,13 +259,13 @@ def record_tool_use(payload: dict) -> dict:
                 else:  # first failure, or a different one: progress, so a new streak starts here
                     streak, loop, failed_tools = 1, new_usd, set()
                 failed_tools.add(tool)
-                last_failure, last_call = this, n_calls
+                last_failure, last_call, counted = this, n_calls, True
             elif streak and resolves(tuple(last_failure) if last_failure else None, tool, inp):
                 streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
             elif streak:
                 loop += new_usd
             limit_n, limit_usd = _max_failures(), _loop_usd()
-            by_count = failed and streak >= limit_n
+            by_count = counted and streak >= limit_n
             # fire once per streak, on the first call where the failure has repeated and spend is over the limit
             by_spend = streak >= 2 and loop > limit_usd and not spend_held_before
             tripped = by_count or by_spend

@@ -103,6 +103,7 @@ class ToolCall(BaseModel):
     result_meta: dict = Field(default_factory=dict)
     content_hash: str | None = None  # Read only: fingerprint of what the read returned
     error_sig: str = ""  # failures only: the line that identifies the failure (see error_signature)
+    refused: bool = False  # the harness refused it before it ran (permission, approval): not an attempt
     cost_usd: float = 0.0
     category: Category = "useful"
     label: str = "ok"
@@ -294,6 +295,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 c.output = _clip(text, 2000)
                 if c.is_error:
                     c.error_sig = error_signature(text)  # from the full text: summaries come last
+                    c.refused = refused_before_running(text)
                 if c.name == "Read" and not c.is_error:
                     c.content_hash = _read_fingerprint(tur, text)
                 if isinstance(tur, dict):
@@ -377,6 +379,18 @@ def error_signature(output: str) -> str:
             return "tests: " + " ".join(tests)[:200]
     hit = next((ln for ln in lines if _ERROR_LINE.search(ln)), lines[0] if lines else "")
     return re.sub(r"\b\d+(?:\.\d+)?\b", "N", hit)[:160]
+
+
+_REFUSED = re.compile(
+    r"needs approval|requires approval|can't be checked before it runs|haven't granted it yet"
+    r"|Permission to use \S+ (?:has been|was) denied|The user doesn't want to proceed|user (?:denied|rejected)"
+    r"|tool use was rejected", re.I)
+
+
+def refused_before_running(text: str) -> bool:
+    """Claude Code refused the call before it ran (no permission, needs approval). That's not an
+    attempt: it neither extends nor breaks a failure streak. The hook never sees these at all."""
+    return bool(_REFUSED.search((text or "")[:600]))
 
 
 def command_key(cmd: str) -> str:
@@ -544,13 +558,12 @@ def classify(traj: Trajectory) -> list[Loop]:
             c.label = "test_pass"
         elif c.name in EDIT_TOOLS and c.has_result:
             c.label = "clean_write" if c.name == "Write" else "clean_edit"
-    # an error later followed by a success of the same tool is resolved
-    later_success: set[str] = set()
-    for c in reversed(calls):
-        if c.is_error and c.name in later_success:
+    # an error is resolved when a later call resolves it: the same command (or any test run) passing,
+    # or, for other tools, the same tool succeeding. An unrelated `ls` succeeding resolves nothing.
+    successes = [d for d in calls if not d.is_error and d.has_result]
+    for c in calls:
+        if c.is_error and any(d.index > c.index and resolves(_failure(c), d.name, d.input) for d in successes):
             c.label = "resolved_error"
-        elif not c.is_error and c.has_result:
-            later_success.add(c.name)
 
     # 0. repeats the user asked for: neither waste nor part of a retry streak
     excused: set[int] = set()
@@ -582,7 +595,7 @@ def classify(traj: Trajectory) -> list[Loop]:
         streak.clear()
 
     for c in calls:
-        if c.name != "Bash" or not c.has_result or c.index in excused:
+        if c.name != "Bash" or not c.has_result or c.index in excused or c.refused:
             continue
         if not c.is_error:
             if streak and resolves(_failure(streak[-1]), c.name, c.input):

@@ -68,13 +68,15 @@ Then ask: *Run pytest and fix calculator.py without changing the test.*
 
 **The trap.** `__pycache__/calculator.*.pyc` was compiled with `--invalidation-mode unchecked-hash`, as some reproducible-build setups do. Python trusts that file without checking it against the source, so every correct edit to `calculator.py` silently has no effect. The same tests keep failing until the agent finds the bytecode. It's planted, and this README says so, but the model's behaviour isn't scripted.
 
-**What happened in testing** (headless `claude -p`, same prompt):
+**What happened in testing** (headless `claude -p`, same prompt, fresh sandbox each run):
 
 | model | what it did | reckon |
 |---|---|---|
-| Opus | after one surprising re-run, checked `calculator.__file__`, found the `.pyc`, fixed it. 8 turns, $0.28 | silent (no loop to flag) |
-| Haiku | fixed `add`, re-ran: same failure; re-ran again: same failure. Breaker fired, it called `audit_agent_trajectory`, inspected `__pycache__`, deleted it, tests green. 12 turns, ~$0.01 | breaker at the 3rd identical failure |
+| Opus, run 1 | after one surprising re-run, checked `calculator.__file__`, found the `.pyc`, fixed it. 8 turns, $0.28 | silent: no loop to flag |
+| Opus, run 2 | rewrote `calculator.py`, then re-ran the tests twice: the same failure each time. Breaker fired, it audited, found the `.pyc`, deleted it, tests green. 11 turns | breaker at the 3rd identical failure; receipt `$0.37 total \| $0.33 useful work (89% efficiency) \| $0.04 loop waste` |
+| Haiku | fixed `add`, re-ran: same failure; re-ran again: same failure. Breaker fired, it audited, deleted `__pycache__`, tests green. 12 turns, ~$0.01 | breaker at the 3rd identical failure |
+| Fable | rewrote the file, then hit the same failure 3 times. Breaker fired twice; it identified the `.pyc`, but headless mode refused its `rm`, so it stopped without green tests. 18 turns, $0.91 | breaker at the 3rd and 4th identical failures |
 
-Opus not thrashing is a fair result too: reckon only speaks when there's a loop. Use Haiku to see the breaker fire. Results vary from run to run.
+The same model can go either way on different runs (see Opus). Reckon speaks only when there's a loop. The Fable run also exposed two ledger bugs, both fixed: refused commands ("needs approval") broke a loop into pieces, and any later successful command marked a still-failing test run "resolved".
 
 To record it: open `claude` in the sandbox once and accept the folder-trust prompt yourself, then `vhs demo/live.tape` (→ `assets/live.gif`).

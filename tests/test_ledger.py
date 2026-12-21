@@ -298,3 +298,30 @@ def test_loop_is_named_after_the_test_run_not_a_bundled_cat(tmp_path):
     s.call("Bash", {"command": "cat calculator.py; python3 -m pytest -q"}, fail, is_error=True)
     (lp,) = audit_file(s.write(tmp_path / "s.jsonl")).loops
     assert lp.signature == "python3 -m pytest"
+
+
+def test_refused_commands_neither_extend_nor_break_a_loop(tmp_path):
+    """From a live Fable run: approval refusals between identical failing runs hid the loop."""
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("19191919-refused").user("Run pytest and fix calculator.py without changing the test.")
+    fail = "FAILED tests/t.py::test_add - assert 0 == 4\n2 failed, 2 passed in 0.01s"
+    refused = "This Bash command contains multiple operations. The following part requires approval: rm x"
+    s.call("Bash", {"command": "python3 -m pytest -q 2>&1 | tail"}, fail)
+    s.call("Bash", {"command": "cat > calculator.py <<'EOF'\nx\nEOF"}, refused, is_error=True)
+    s.call("Bash", {"command": "python3 -m pytest -q 2>&1 | tail -5"}, fail)
+    s.call("Bash", {"command": "rm __pycache__/c.pyc && python3 -m pytest -q"}, refused, is_error=True)
+    s.call("Bash", {"command": "ls -la __pycache__"}, "c.pyc", is_error=False)
+    s.call("Bash", {"command": "python3 -m pytest -q 2>&1 | head -40"}, fail)
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert [lp.call_indices for lp in r.loops] == [[0, 2, 5]]
+    assert r.wasted_spend_usd > 0
+
+
+def test_an_unrelated_success_does_not_resolve_a_failing_test_run(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("20202020-unresolved").user("Fix it.")
+    s.call("Bash", {"command": "pytest -q"}, "FAILED t.py::test_a - x", is_error=True)
+    s.call("Bash", {"command": "ls"}, "t.py", is_error=False)
+    assert audit_file(s.write(tmp_path / "s.jsonl")).calls[0].label == "unresolved_error"
