@@ -1,0 +1,128 @@
+"""`reckon heal`: mining past sessions and writing CLAUDE.md guardrails idempotently."""
+import io
+import os
+
+from reckon_mcp.healer import BEGIN, END, HEADING, heal, main, render_block, update_claude_md
+from reckon_mcp.synthetic import Session, bash_retry_loop, clean_feature, patching_plateau
+
+NOT_FOUND = "Exit code 127\n(eval):1: command not found: python"
+
+
+def projects_dir(tmp_path):
+    return tmp_path / "projects"
+
+
+def write_session(tmp_path, s: Session, repo) -> None:
+    s.cwd = str(repo)
+    for r in s.records:
+        r["cwd"] = str(repo)
+    folder = projects_dir(tmp_path) / str(os.path.realpath(repo)).replace("/", "-").replace(".", "-").replace("_", "-")
+    s.write(folder / f"{s.session_id}.jsonl")
+
+
+def python_not_found(sid: str) -> Session:
+    s = Session(sid).user("Run the script.")
+    s.call("Bash", {"command": "python script.py"}, NOT_FOUND, is_error=True)
+    s.call("Bash", {"command": "python3 script.py"}, "ok")
+    return s
+
+
+def stale_loop(sid: str) -> Session:
+    s = bash_retry_loop()
+    s.session_id = sid
+    for r in s.records:
+        r["sessionId"] = sid
+    s.call("Bash", {"command": "find . -name __pycache__ -exec rm -rf {} +"}, "")
+    s.call("Bash", {"command": "cd /work/demo && python -m pytest -q tests/test_calc.py"}, "4 passed in 0.1s")
+    return s
+
+
+def repo(tmp_path, name="repo"):
+    d = tmp_path / name
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def run_heal(tmp_path, r, **kw):
+    out = io.StringIO()
+    res = heal(str(r), transcripts=str(projects_dir(tmp_path)), out=out, **kw)
+    return res, out.getvalue()
+
+
+def test_mines_ranks_and_dedups_across_sessions(tmp_path):
+    r = repo(tmp_path)
+    for i in range(3):
+        write_session(tmp_path, python_not_found(f"nf{i}-0000"), r)
+    for i in range(2):
+        write_session(tmp_path, stale_loop(f"sl{i}-0000"), r)
+    write_session(tmp_path, clean_feature(), r)
+    res, out = run_heal(tmp_path, r)
+    assert res["sessions"] == 6
+    top = [line for line in out.splitlines() if line.startswith("  1.") or line.startswith("  2.")]
+    assert "Claude stalled 2 times on `python -m pytest`" in top[0]
+    assert "Every time, deleting stale bytecode in `__pycache__` ended it." in top[0]
+    assert "`python` isn't installed here: 3 commands failed" in top[1] and "`python3` worked." in top[1]
+    # one rule per pattern, however many sessions it recurred in
+    assert len(res["rules"]) == 2
+    assert res["rules"][1] == "Use `python3`, not `python`: `python` is not installed here. (reckon: 3× in 3 sessions)"
+    assert "Preview only" in out and not (r / "CLAUDE.md").exists()
+
+
+def test_one_off_errors_are_not_rules(tmp_path):
+    r = repo(tmp_path)
+    write_session(tmp_path, python_not_found("nf0-0000"), r)  # once, in one session
+    res, out = run_heal(tmp_path, r)
+    assert res["rules"] == [] and "No recurring traps found" in out
+
+
+def test_scoped_to_the_repo_unless_all(tmp_path):
+    a, b = repo(tmp_path, "a"), repo(tmp_path, "a-b")  # a-b's folder name starts with a's
+    for i in range(2):
+        write_session(tmp_path, python_not_found(f"b{i}-0000"), b)
+    assert run_heal(tmp_path, a)[0]["sessions"] == 0
+    res = heal(str(a), all_projects=True, transcripts=str(projects_dir(tmp_path)), out=io.StringIO())
+    assert res["sessions"] == 2 and res["rules"]
+
+
+def test_plateau_becomes_a_rule(tmp_path):
+    r = repo(tmp_path)
+    write_session(tmp_path, patching_plateau(), r)
+    res, _ = run_heal(tmp_path, r)
+    assert res["rules"][0].startswith("When an edit to `/work/demo/shop/cart.py, /work/demo/shop/pricing.py` "
+                                      "doesn't raise the number of passing tests")
+
+
+def test_apply_is_idempotent_and_keeps_other_text(tmp_path):
+    r = repo(tmp_path)
+    for i in range(2):
+        write_session(tmp_path, python_not_found(f"nf{i}-0000"), r)
+    md = r / "CLAUDE.md"
+    md.write_text("# Project\n\nUse tabs.\n")
+    res, _ = run_heal(tmp_path, r, apply=True)
+    first = md.read_text()
+    assert res["written"] and first.startswith("# Project\n\nUse tabs.\n\n" + HEADING)
+    assert first.count(BEGIN) == 1 and first.endswith(END + "\n")
+    res, out = run_heal(tmp_path, r, apply=True)
+    assert not res["written"] and "already up to date" in out and md.read_text() == first
+    # new history replaces the block in place; text after it survives
+    md.write_text(first + "\n## Notes\n\nkeep me\n")
+    write_session(tmp_path, python_not_found("nf2-0000"), r)
+    run_heal(tmp_path, r, apply=True)
+    third = md.read_text()
+    assert third.count(HEADING) == 1 and "3× in 3 sessions" in third and third.endswith("## Notes\n\nkeep me\n")
+
+
+def test_update_claude_md_cases():
+    block = render_block(["a rule"])
+    assert update_claude_md("", ["a rule"]) == block
+    assert update_claude_md("x", ["a rule"]) == "x\n\n" + block
+    assert update_claude_md("x\n", ["a rule"]) == "x\n\n" + block
+    assert update_claude_md("x\n\n", ["a rule"]) == "x\n\n" + block
+    once = update_claude_md("x\n", ["old"])
+    assert update_claude_md(once, ["a rule"]) == "x\n\n" + block
+
+
+def test_cli(tmp_path, capsys):
+    r = repo(tmp_path)
+    assert main(["heal", "--project-dir", str(r), "--transcripts", str(projects_dir(tmp_path))]) == 0
+    assert "reckon heal: 0 sessions" in capsys.readouterr().out

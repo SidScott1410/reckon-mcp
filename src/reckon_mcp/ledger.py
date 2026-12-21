@@ -83,7 +83,7 @@ _TEST_FAILURE = re.compile(
 _GIT_RESTORE = re.compile(r"\bgit\s+(checkout|restore)\b(?:\s+\S+)*?\s+(?:--\s+)?(\S+)\s*$")
 
 Category = Literal["useful", "waste"]
-LoopKind = Literal["bash_retry", "repeated_read", "edit_rollback"]
+LoopKind = Literal["bash_retry", "repeated_read", "edit_rollback", "patching_plateau"]
 
 
 def default_transcript_dir() -> Path:
@@ -108,6 +108,8 @@ class ToolCall(BaseModel):
     content_hash: str | None = None  # Read only: fingerprint of what the read returned
     error_sig: str = ""  # failures only: the line that identifies the failure (see error_signature)
     refused: bool = False  # the harness refused it before it ran (permission, approval): not an attempt
+    test_counts: list[int] | None = None  # Bash test runs: [passed, total], when the summary could be read
+    tail: str = ""  # failures and test runs: the end of the output (`output` keeps the start)
     cost_usd: float = 0.0
     category: Category = "useful"
     label: str = "ok"
@@ -163,6 +165,7 @@ class Trajectory(BaseModel):
     prompts: list[Prompt] = Field(default_factory=list)
     skipped_lines: int = 0
     claude_code_reported_cost_usd: float | None = None  # from a `cost-state` record, when Claude Code wrote one
+    cwd: str | None = None  # the session's working directory, from the first record that has one
 
 
 class LedgerReport(BaseModel):
@@ -189,6 +192,7 @@ class LedgerReport(BaseModel):
     calls: list[ToolCall]
     skipped_lines: int = 0
     claude_code_reported_cost_usd: float | None = None
+    cwd: str | None = None  # the session's working directory
 
     def receipt(self) -> str:
         return format_receipt(self.total_spend_usd, self.useful_spend_usd, self.wasted_spend_usd)
@@ -259,6 +263,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
             traj.skipped_lines += 1
             continue
         traj.session_id = traj.session_id or rec.get("sessionId") or rec.get("session_id")
+        traj.cwd = traj.cwd or rec.get("cwd")
         typ = rec.get("type")
         msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
         ts = _ts(rec.get("timestamp"))
@@ -297,6 +302,11 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 if not c.is_error and c.name == "Bash":
                     c.is_error = masked_test_failure(str(c.input.get("command", "")), text)
                 c.output = _clip(text, 2000)
+                if c.name == "Bash":
+                    counts = parse_test_counts(text) if _is_test(str(c.input.get("command", ""))) else None
+                    c.test_counts = list(counts) if counts else None
+                if (c.is_error or c.test_counts) and len(text) > 2000:
+                    c.tail = text[-2500:]
                 if c.is_error:
                     c.error_sig = failure_signature(c.name, c.input, text)  # full text: summaries come last
                     c.refused = refused_before_running(text)
@@ -470,6 +480,15 @@ def _similar(a: ToolCall, b: ToolCall) -> bool:
     return same_failure(_failure(a), _failure(b))
 
 
+def parse_test_counts(text: str) -> tuple[int, int] | None:
+    from .plateau import parse_test_counts as parse
+
+    return parse(text)
+
+
+_LOOKS_UP = re.compile(r"\s*[({]?\s*(?:which|type|command -v|whereis|echo|ls|cat|grep|rg)\b")
+
+
 def _is_test(cmd: str) -> bool:
     return bool(_TEST_CMD.search(cmd))
 
@@ -576,6 +595,10 @@ _ADVICE: dict[str, str] = {
                    "fail, ask the user."),
     "repeated_read": ("`{sig}` was read {n} times without being changed. Note what you need from it once, or "
                       "grep for the symbol instead of re-reading the file."),
+    "patching_plateau": ("Stop patching `{sig}`: {cycles} edit-and-test cycles in a row left the passing-test "
+                         "count at {passed}/{total} or lower. Read the failing test's assertion and check the "
+                         "environment (which interpreter and test runner run, stale `__pycache__`) before the "
+                         "next edit. `get_fresh_eyes_brief` collects both."),
     "edit_rollback": ("An edit to `{sig}` was undone {n_after} call(s) later. Decide between the two versions "
                       "before editing again, and say why the first change was wrong."),
 }
@@ -635,7 +658,8 @@ def classify(traj: Trajectory) -> list[Loop]:
         if len(streak) >= LOOP_THRESHOLD:
             cmds = [str(c.input.get("command", "")) for c in streak]
             # name the loop by what keeps failing: the test run, if one is in the streak
-            lead = next((part for cmd in cmds for part in re.split(r"&&|;|\|\|", cmd) if _is_test(part)), cmds[0])
+            lead = next((part for cmd in cmds for part in re.split(r"&&|;|\|\|", cmd)
+                         if _is_test(part) and not _LOOKS_UP.match(part)), cmds[0])
             add_loop("bash_retry", bash_signature(lead.strip().lstrip("({ ")),
                      [c.index for c in streak], streak[LOOP_THRESHOLD - 1].index)
         streak.clear()
@@ -688,6 +712,34 @@ def classify(traj: Trajectory) -> list[Loop]:
         if undo is not None:
             add_loop("edit_rollback", str(c.input.get("file_path", "?")), [c.index, undo], undo,
                      n_after=undo - c.index)
+    # 4. patching plateaus: edit -> test cycles that never raise the pass count (see plateau.py)
+    from .plateau import PlateauTracker
+
+    tracker, episode, trip = PlateauTracker(), None, None
+
+    def close_plateau() -> None:
+        nonlocal episode, trip
+        if episode and trip is not None:
+            # calls already in another loop (an identical-failure streak) keep that label
+            idx = [i for i in episode["calls"] if calls[i].loop_id is None]
+            runs = [i for i in idx if calls[i].name == "Bash"]
+            if runs:
+                add_loop("patching_plateau", ", ".join(episode["files"]), sorted(idx), trip,
+                         cycles=episode["cycles"], passed=episode["passed"], total=episode["total"])
+        episode, trip = None, None
+
+    for c in calls:
+        if not c.has_result or c.refused or c.index in excused:
+            continue
+        before = tracker.flat
+        tripped = tracker.observe(c.name, c.input, f"{c.output}\n{c.tail}", c.is_error, c.index)
+        if tracker.flat < before or (before and tracker.flat == 0):
+            close_plateau()
+        if tripped:
+            trip = c.index if trip is None else trip
+            episode = {"calls": list(tracker.cycle_calls), "files": list(tracker.files), "cycles": tracker.flat,
+                       "passed": tracker.last_passed, "total": tracker.last_total}
+    close_plateau()
     loops.sort(key=lambda lp: lp.trip_index)
     return loops
 
@@ -763,6 +815,7 @@ def build_report(traj: Trajectory, window_minutes: int | None = None) -> LedgerR
         first_trip_index=loops[0].trip_index if loops else None,
         loops=loops, calls=calls, skipped_lines=traj.skipped_lines,
         claude_code_reported_cost_usd=traj.claude_code_reported_cost_usd,
+        cwd=traj.cwd,
     )
 
 

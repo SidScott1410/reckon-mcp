@@ -219,6 +219,40 @@ def edit_rollback() -> Session:
     return s.respond("Memoised the handler.")
 
 
+SHOP_PYTEST = "cd /work/demo && python -m pytest -q"
+
+
+def _shop_run(failing: str, total: int = 4) -> str:
+    lines = [f"FAILED tests/test_shop.py::test_{t} - assert {i + 1}.0 == {i + 2}.0" for i, t in enumerate(failing)]
+    n = len(failing)
+    return _fail("\n".join(lines) + f"\n{n} failed, {total - n} passed in 0.10s")
+
+
+def _shop(name: str, runs: list[str]) -> Session:
+    """Edit pricing.py / cart.py and re-run the suite; each run fails the tests named in `runs[k]`."""
+    s = Session(name).user("Make the shop tests pass.")
+    s.call("Read", {"file_path": "/work/demo/shop/pricing.py"}, "TAX_RATE = 0.10\n")
+    s.call("Bash", {"command": SHOP_PYTEST}, _shop_run(runs[0]), is_error=True)
+    for k, failing in enumerate(runs[1:]):
+        f = "/work/demo/shop/pricing.py" if k % 2 == 0 else "/work/demo/shop/cart.py"
+        s.call("Edit", {"file_path": f, "old_string": f"# v{k}", "new_string": f"# v{k + 1}"}, "Updated.")
+        if failing:
+            s.call("Bash", {"command": SHOP_PYTEST}, _shop_run(failing), is_error=True)
+        else:
+            s.call("Bash", {"command": SHOP_PYTEST}, "....\n4 passed in 0.09s")
+    return s
+
+
+def patching_plateau() -> Session:
+    """Every run fails differently (no identical-failure loop), but no edit makes another test pass."""
+    return _shop("66666666-patching-plateau", ["ab", "ac", "bc", "abc"]).respond("Still failing.")
+
+
+def plateau_progress() -> Session:
+    """The same shape, but the pass count climbs: ordinary iterative work."""
+    return _shop("77777777-plateau-progress", ["ab", "ac", "c", "d", ""]).respond("All green.")
+
+
 ALL = {
     "clean_feature": clean_feature,
     "clean_recovered": clean_recovered,
@@ -229,4 +263,7 @@ ALL = {
     "piped_test_loop": piped_test_loop,
     "requested_repeats": requested_repeats,
     "requested_then_thrash": requested_then_thrash,
+    # v0.2: the Fresh-Eyes unsticker
+    "patching_plateau": patching_plateau,
+    "plateau_progress": plateau_progress,
 }

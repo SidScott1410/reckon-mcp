@@ -52,7 +52,8 @@ def test_breaker_fires_on_third_consecutive_failure(tmp_path):
     fired = [i for i, o in enumerate(outputs) if o.strip()]
     assert fired[0] == 5  # failures at calls 1, 3, 5; the edits between do not reset the streak
     out = json.loads(outputs[5])
-    assert "audit_agent_trajectory" in out["hookSpecificOutput"]["additionalContext"]
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "Stop retrying" in ctx and "Environment:" in ctx  # the Fresh-Eyes brief, inline
     assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
     assert "systemMessage" in out
 
@@ -63,7 +64,7 @@ def test_post_tool_use_event_uses_decision_block():
     outs = [run(["post-tool-use"], payload).stdout for _ in range(3)]
     assert outs[0] == "" and outs[1] == ""
     out = json.loads(outs[2])
-    assert out["decision"] == "block" and "audit_agent_trajectory" in out["reason"]
+    assert out["decision"] == "block" and "Stop retrying" in out["reason"] and "Environment:" in out["reason"]
 
 
 def test_success_of_failed_tool_resets_streak(tmp_path):

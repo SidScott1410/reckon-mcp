@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reckon-mcp"
-version = "0.1.2"
+version = "0.2.0"
 description = "Economic proprioception for Claude Code: live spend, loop-waste detection and inference placement as an MCP server plus hooks."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -41,6 +41,7 @@ dev = ["pytest>=8", "ruff>=0.5"]
 [project.scripts]
 reckon-mcp = "reckon_mcp.server:main"
 reckon-hook = "reckon_mcp.hooks:main"
+reckon = "reckon_mcp.healer:main"
 
 [project.urls]
 Homepage = "https://github.com/SidScott1410/reckon-mcp"

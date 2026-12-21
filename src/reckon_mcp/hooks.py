@@ -43,6 +43,7 @@ import sys
 import time
 from pathlib import Path
 
+from .brief import build_brief
 from .ledger import (
     LOOP_MAX_GAP,
     RepeatAllowance,
@@ -58,6 +59,7 @@ from .ledger import (
     same_failure,
     user_prompt_text,
 )
+from .plateau import PlateauTracker
 from .pricing import usage_cost_usd
 
 DEFAULT_MAX_FAILURES = 3
@@ -108,6 +110,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   failed_tools TEXT NOT NULL DEFAULT '[]',
   trips INTEGER NOT NULL DEFAULT 0,
   updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS plateau (
+  session_id TEXT PRIMARY KEY,
+  state TEXT,
+  trips INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS breaker (
   session_id TEXT PRIMARY KEY,
@@ -261,12 +268,22 @@ def record_tool_use(payload: dict) -> dict:
             if streak and n_calls - last_call - 1 > LOOP_MAX_GAP:  # the failure stopped recurring
                 streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
             counted = False  # did this call add to the failure streak?
-            if _use_allowance(con, sid, payload):
+            text = _failure_text(payload)
+            excused = _use_allowance(con, sid, payload)
+            refused = failed and refused_before_running(text)
+            prow = con.execute("SELECT state, trips FROM plateau WHERE session_id = ?", (sid,)).fetchone()
+            tracker = PlateauTracker.from_dict(json.loads(prow[0]) if prow and prow[0] else None)
+            by_plateau = False
+            if not excused and not refused:
+                by_plateau = tracker.observe(tool, inp, text, failed, n_calls)
+            con.execute("INSERT OR REPLACE INTO plateau VALUES (?,?,?)",
+                        (sid, json.dumps(tracker.as_dict()), (prow[1] if prow else 0) + int(by_plateau)))
+            if excused:
                 pass  # a repeat the user asked for: not a failure streak, and not loop spend
-            elif failed and refused_before_running(_failure_text(payload)):
+            elif refused:
                 pass  # refused before it ran (permissions): not an attempt; the streak stands as it was
             elif failed:
-                this = [tool, failure_target(tool, inp), failure_signature(tool, inp, _failure_text(payload))]
+                this = [tool, failure_target(tool, inp), failure_signature(tool, inp, text)]
                 if streak and last_failure and same_failure(tuple(last_failure), tuple(this)):
                     streak, loop = streak + 1, loop + new_usd
                 else:  # first failure, or a different one: progress, so a new streak starts here
@@ -281,7 +298,7 @@ def record_tool_use(payload: dict) -> dict:
             by_count = counted and streak >= limit_n
             # fire once per streak, on the first call where the failure has repeated and spend is over the limit
             by_spend = streak >= 2 and loop > limit_usd and not spend_held_before
-            tripped = by_count or by_spend
+            tripped = by_count or by_spend or by_plateau
             trips += int(tripped)
             con.execute(
                 "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET "
@@ -293,12 +310,37 @@ def record_tool_use(payload: dict) -> dict:
                         (sid, n_calls, json.dumps(last_failure) if last_failure else None, last_call))
     finally:
         con.close()
-    why = (f"the same failure {streak} times in a row" if by_count
-           else f"${loop:.2f} spent while the same failure keeps recurring (limit ${limit_usd:.2f})")
-    msg = (f"Reckon circuit breaker: {why} ({', '.join(sorted(failed_tools))}). Stop editing and retrying. "
-           "Call the reckon-mcp tool `audit_agent_trajectory` (window_minutes=30), read its loops and "
-           "recovery advice, and state a new hypothesis before the next change.")
-    return {"tripped": tripped, "message": msg, "streak": streak, "loop_usd": loop, "total_usd": total}
+    kind = "plateau" if by_plateau else "same_failure" if by_count else "spend" if by_spend else None
+    msg = ""
+    if tripped:
+        if by_plateau:
+            why = (f"{tracker.flat} edit-and-test cycles in a row without a test passing that didn't before "
+                   f"({tracker.last_passed}/{tracker.last_total})")
+        elif by_count:
+            why = f"the same failure {streak} times in a row ({', '.join(sorted(failed_tools))})"
+        else:
+            why = f"${loop:.2f} spent while the same failure keeps recurring (limit ${limit_usd:.2f})"
+        msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, text, tracker, by_plateau, streak)
+    return {"tripped": tripped, "kind": kind, "message": msg, "streak": streak, "loop_usd": loop,
+            "total_usd": total}
+
+
+def _fresh_eyes(payload: dict, tool: str, inp: dict, text: str, tracker: PlateauTracker, plateau: bool,
+                streak: int) -> str:
+    """The Fresh-Eyes brief for this trip; never lets an error in it break the hook."""
+    try:
+        cwd = payload.get("cwd") or os.getcwd()
+        if plateau:
+            b = build_brief(cwd, text, files=tracker.files, passed=tracker.last_passed, total=tracker.last_total,
+                            cycles=tracker.flat)
+        else:
+            cmd = str(inp.get("command", "")).split("\n")[0][:80] if tool == "Bash" else tool
+            b = build_brief(cwd, text, command=cmd, repeats=streak, files=tracker.recent_edits)
+        return b["text"]
+    except Exception:  # noqa: BLE001
+        return ("Stop editing and retrying. Read the failing test's assertion and check the environment "
+                "(which python/pytest run, stale __pycache__) before the next change; the reckon-mcp tool "
+                "`get_fresh_eyes_brief` collects both.")
 
 
 def hook_output(payload: dict, result: dict) -> dict | None:

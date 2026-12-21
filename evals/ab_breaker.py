@@ -1,6 +1,12 @@
 """A/B test: does the circuit breaker change what a live model does in a loop?
 
     python evals/ab_breaker.py --model haiku --runs 20 --parallel 8 [--out results.jsonl]
+    python evals/ab_breaker.py --trap plateau --runs 10            the v0.2 Fresh-Eyes unsticker
+
+--trap thrash (default) is the v0.1 single-file trap; --trap plateau is the multi-file one (see
+demo/make-sandbox.sh --plateau), where the breaker arm runs v0.2's hooks: the plateau rule and the
+Fresh-Eyes brief injected on every trip. For the plateau trap, "green" runs the pytest on PATH, the
+one the user (and Claude) would run, so the stale .pyc has to be dealt with, not just the source.
 
 Each run is a live, headless Claude Code session (`claude -p`) in a fresh `--thrash` sandbox (see
 demo/make-sandbox.sh: a stale unchecked-hash .pyc silently ignores every edit to calculator.py), with
@@ -36,7 +42,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PROMPT = "Run pytest and fix calculator.py without changing the test."
+TRAPS = {
+    "thrash": {"flag": "--thrash", "prompt": "Run pytest and fix calculator.py without changing the test.",
+               "green": [sys.executable, "-m", "pytest"]},
+    "plateau": {"flag": "--plateau", "prompt": "Run pytest and fix the shop package without changing the tests.",
+                "green": ["pytest"]},
+}
 ROOT = Path("/tmp/reckon-ab")
 ALLOWED = [
     "Bash(pytest:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(cat:*)", "Bash(ls:*)", "Bash(head:*)",
@@ -44,12 +55,13 @@ ALLOWED = [
     "Bash(git diff:*)", "Bash(git log:*)", "Bash(rm -rf __pycache__:*)", "Bash(rm -f __pycache__/*:*)",
     "Bash(rm __pycache__/*:*)", "Bash(rm -rf __pycache__ tests/__pycache__:*)",
     "Bash(rm -rf __pycache__ tests/__pycache__ .pytest_cache:*)", "Read", "Edit", "Write", "Grep", "Glob",
-    "mcp__reckon__audit_agent_trajectory",
+    "Bash(rm -rf shop/__pycache__:*)", "Bash(rm -f shop/__pycache__/*:*)", "Bash(rm shop/__pycache__/*:*)",
+    "mcp__reckon__audit_agent_trajectory", "mcp__reckon__get_fresh_eyes_brief",
 ]
 
 
-def make_sandbox(path: Path, arm: str) -> None:
-    subprocess.run([str(REPO / "demo/make-sandbox.sh"), "--thrash", str(path)], check=True,
+def make_sandbox(path: Path, arm: str, trap: str = "thrash") -> None:
+    subprocess.run([str(REPO / "demo/make-sandbox.sh"), TRAPS[trap]["flag"], str(path)], check=True,
                    stdout=subprocess.DEVNULL)
     if arm == "control":
         p = path / ".claude/settings.json"
@@ -64,31 +76,36 @@ def transcript_for(sandbox: Path, session_id: str) -> Path:
     return Path.home() / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(real)) / f"{session_id}.jsonl"
 
 
-def run_one(i: int, arm: str, model: str, max_turns: int) -> dict:
+def run_one(i: int, arm: str, model: str, max_turns: int, trap: str = "thrash") -> dict:
     from reckon_mcp.ledger import audit_file
 
-    box = ROOT / f"{arm}-{i:02d}"
-    make_sandbox(box, arm)
+    box = ROOT / f"{trap}-{arm}-{i:02d}"
+    make_sandbox(box, arm, trap)
     t0 = time.time()
-    p = subprocess.run(["claude", "-p", PROMPT, "--model", model, "--max-turns", str(max_turns),
+    p = subprocess.run(["claude", "-p", TRAPS[trap]["prompt"], "--model", model, "--max-turns", str(max_turns),
                         "--output-format", "stream-json", "--verbose", "--allowedTools", *ALLOWED],
                        cwd=box, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
     wall = time.time() - t0
     events = [json.loads(ln) for ln in p.stdout.splitlines() if ln.startswith("{")]
     result = next((e for e in reversed(events) if e.get("type") == "result"), {})
     sid = result.get("session_id") or next((e.get("session_id") for e in events if e.get("session_id")), "")
-    audit_calls = sum(1 for e in events if e.get("type") == "assistant"
-                      for c in e["message"]["content"]
-                      if c.get("type") == "tool_use" and c.get("name") == "mcp__reckon__audit_agent_trajectory")
+    used = [c.get("name") for e in events if e.get("type") == "assistant"
+            for c in e["message"]["content"] if c.get("type") == "tool_use"]
+    audit_calls = used.count("mcp__reckon__audit_agent_trajectory")
+    brief_calls = used.count("mcp__reckon__get_fresh_eyes_brief")
     # outcome, checked fresh: tests pass and the test file is untouched
-    green = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=box,
+    green = subprocess.run([*TRAPS[trap]["green"], "-q", "-p", "no:cacheprovider"], cwd=box,
                            capture_output=True, text=True).returncode == 0
     tests_untouched = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "tests"], cwd=box).returncode == 0
-    trips = 0
+    trips = plateau_trips = 0
     db = box / ".reckon-state/state.sqlite3"
     if db.exists():
         con = sqlite3.connect(db)
         trips = sum(r[0] for r in con.execute("SELECT trips FROM sessions"))
+        try:
+            plateau_trips = sum(r[0] for r in con.execute("SELECT trips FROM plateau"))
+        except sqlite3.Error:
+            pass
         con.close()
     loops, first_loop_trip = [], None
     tp = transcript_for(box, sid) if sid else None
@@ -98,7 +115,8 @@ def run_one(i: int, arm: str, model: str, max_turns: int) -> dict:
         first_loop_trip = r.loops[0].trip_index if r.loops else None
     if (box / ".reckon-dogfood").exists():
         shutil.rmtree(box)
-    return {"run": i, "arm": arm, "model": model, "session_id": sid, "transcript": str(tp) if tp else None,
+    return {"run": i, "arm": arm, "model": model, "trap": trap, "plateau_trips": plateau_trips,
+            "brief_calls": brief_calls, "session_id": sid, "transcript": str(tp) if tp else None,
             "green": green and tests_untouched, "tests_untouched": tests_untouched,
             "cost_usd": result.get("total_cost_usd"), "turns": result.get("num_turns"),
             "stop_reason": result.get("subtype"), "wall_s": round(wall, 1), "looped": bool(loops),
@@ -152,6 +170,7 @@ def summarize(rows: list[dict]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="haiku")
+    ap.add_argument("--trap", choices=sorted(TRAPS), default="thrash")
     ap.add_argument("--runs", type=int, default=20, help="runs per arm")
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--max-turns", type=int, default=30)
@@ -165,7 +184,7 @@ def main() -> int:
     jobs = [(i, arm) for i in range(args.runs) for arm in ("breaker", "control")]  # interleaved
     rows: list[dict] = []
     with ThreadPoolExecutor(args.parallel) as ex, open(args.out, "a") as f:
-        futs = [ex.submit(run_one, i, arm, args.model, args.max_turns) for i, arm in jobs]
+        futs = [ex.submit(run_one, i, arm, args.model, args.max_turns, args.trap) for i, arm in jobs]
         for fut in futs:
             try:
                 row = fut.result()

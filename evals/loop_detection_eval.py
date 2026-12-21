@@ -53,6 +53,9 @@ EXPECTED = {
     "requested_repeats": dict(waste={}, trip=None, hook_trip=None, waste_usd=0.0, savings_usd=0.0),
     "requested_then_thrash": dict(waste={"bash_retry": [3, 4, 5]}, trip=5, hook_trip=5,
                                   waste_usd=3 * C, savings_usd=0.0),
+    "patching_plateau": dict(waste={"patching_plateau": [2, 3, 4, 5, 6, 7]}, trip=7, hook_trip=7,
+                             waste_usd=6 * C, savings_usd=0.0),
+    "plateau_progress": dict(waste={}, trip=None, hook_trip=None, waste_usd=0.0, savings_usd=0.0),
 }
 
 

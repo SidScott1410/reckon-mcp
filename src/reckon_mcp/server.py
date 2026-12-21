@@ -18,8 +18,10 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from .ledger import LedgerReport, audit_file, latest_transcript
+from .brief import build_brief
+from .ledger import LedgerReport, audit_file, latest_transcript, parse_transcript
 from .placement import estimate_frontier
+from .plateau import PlateauTracker
 from .pricing import tokenprice_available
 from .routing import recommend
 
@@ -117,6 +119,37 @@ def audit_agent_trajectory(window_minutes: int = 30) -> dict:
     and concrete recovery advice. Call this when a command has failed more than twice.
     """
     return audit(window_minutes)
+
+
+def fresh_eyes(project_dir: str | None = None, transcript_path: str | None = None) -> dict:
+    path = Path(transcript_path) if transcript_path else current_transcript()
+    traj = parse_transcript(path) if path and path.is_file() else None
+    calls = [c for c in (traj.calls if traj else []) if c.has_result and not c.refused]
+    tracker = PlateauTracker()
+    for c in calls:
+        tracker.observe(c.name, c.input, f"{c.output}\n{c.tail}", c.is_error, c.index)
+    last = next((c for c in reversed(calls) if c.name == "Bash" and c.is_error), None)
+    text = f"{last.output}\n{last.tail}" if last else ""
+    root = project_dir or (traj.cwd if traj else None) or os.getcwd()
+    if tracker.flat >= 3:
+        b = build_brief(root, text, files=tracker.files, passed=tracker.last_passed, total=tracker.last_total,
+                        cycles=tracker.flat)
+    else:
+        b = build_brief(root, text, files=tracker.recent_edits)
+    b["session_id"] = traj.session_id if traj else None
+    b["last_failure_command"] = str(last.input.get("command", ""))[:200] if last else None
+    return b
+
+
+@mcp.tool()
+def get_fresh_eyes_brief(project_dir: str | None = None) -> dict:
+    """A clean diagnostic snapshot for an agent that is stuck, read fresh from disk: the failing tests'
+    source and assertions, `git diff --stat`, which python/pytest are on PATH, and stale bytecode
+    (unchecked-hash .pyc files that make edits silently ineffective). Carries none of the
+    conversation, so a clean sub-agent can diagnose from it. `text` is ready to read; the other keys
+    hold the same facts as data. project_dir defaults to the session's working directory.
+    """
+    return fresh_eyes(project_dir)
 
 
 @mcp.tool()

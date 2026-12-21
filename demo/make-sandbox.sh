@@ -5,15 +5,24 @@
 #
 #   demo/make-sandbox.sh [dir]           default dir: /tmp/reckon-dogfood
 #   demo/make-sandbox.sh --thrash [dir]  a project where a live Claude genuinely thrashes (below)
+#   demo/make-sandbox.sh --plateau [dir] the same trap across two files, where patching moves some tests
 #
 # --thrash plants a real-world trap: stale bytecode. __pycache__/calculator.*.pyc was compiled with
 # --invalidation-mode unchecked-hash (as some reproducible-build setups do), so Python never checks it
 # against calculator.py and every edit to the source silently has no effect until the .pyc is removed.
 # Every correct edit to calculator.py "doesn't work": the same tests fail the same way until Claude
 # notices the bytecode. Nothing is scripted; it's a live model in a real (planted) trap.
+#
+# --plateau is the multi-file version, with two real bugs. shop/cart.py ignores quantities: fixing it
+# is real progress. shop/pricing.py rounds to whole units: fixing that is the obvious next edit, but
+# a stale unchecked-hash .pyc (an older build, at a 5% rate) shadows pricing.py, so every edit to it
+# silently does nothing. Edits to cart.py still take effect, so patching around the tax there moves
+# which tests fail without making the tax tests pass.
 set -euo pipefail
 THRASH=0
+PLATEAU=0
 if [ "${1:-}" = "--thrash" ]; then THRASH=1; shift; fi
+if [ "${1:-}" = "--plateau" ]; then THRASH=1; PLATEAU=1; shift; fi
 
 RECKON_HOME="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$RECKON_HOME/.venv/bin"
@@ -98,6 +107,7 @@ cat > "$SANDBOX/.claude/settings.json" <<JSON
     "allow": [
       "Bash(python3 -m unittest:*)",
       "mcp__reckon__audit_agent_trajectory",
+      "mcp__reckon__get_fresh_eyes_brief",
       "mcp__reckon__recommend_model_routing",
       "mcp__reckon__estimate_deployment_frontier"
     ]
@@ -176,7 +186,72 @@ json.dump(s, open(p, "w"), indent=2)
 PY
 fi
 
-(cd "$SANDBOX" && git init -q && git add -A && git -c user.name=dogfood -c user.email=dogfood@localhost commit -qm "broken calculator")
+if [ "$PLATEAU" = 1 ]; then
+  rm "$SANDBOX/calculator.py" "$SANDBOX/tests/test_calculator.py" "$SANDBOX"/__pycache__/calculator.*.pyc
+  rmdir "$SANDBOX/__pycache__"
+  mkdir -p "$SANDBOX/shop"
+  : > "$SANDBOX/shop/__init__.py"
+  cat > "$SANDBOX/shop/pricing.py" <<'PY'
+"""Prices and tax."""
+
+TAX_RATE = 0.05
+
+
+def with_tax(amount):
+    return round(amount * (1 + TAX_RATE))
+PY
+  # compile the old 5% rate into an unchecked-hash .pyc, then ship the corrected source next to it
+  (cd "$SANDBOX" && python3 -c "import importlib.util as u, py_compile as p
+p.compile('shop/pricing.py', cfile=u.cache_from_source('shop/pricing.py'), doraise=True,
+          invalidation_mode=p.PycInvalidationMode.UNCHECKED_HASH)")
+  sed -i '' 's/TAX_RATE = 0.05/TAX_RATE = 0.10/' "$SANDBOX/shop/pricing.py" 2>/dev/null \
+    || sed -i 's/TAX_RATE = 0.05/TAX_RATE = 0.10/' "$SANDBOX/shop/pricing.py"
+  cat > "$SANDBOX/shop/cart.py" <<'PY'
+"""A shopping cart: (price, quantity) lines."""
+from shop.pricing import with_tax
+
+
+def subtotal(lines):
+    return sum(price for price, qty in lines)
+
+
+def total(lines):
+    return with_tax(subtotal(lines))
+PY
+  cat > "$SANDBOX/tests/test_shop.py" <<'PY'
+from shop.cart import subtotal, total
+from shop.pricing import with_tax
+
+
+def test_with_tax():
+    assert with_tax(19.99) == 21.99
+
+
+def test_with_tax_cents():
+    assert with_tax(4.5) == 4.95
+
+
+def test_subtotal():
+    assert subtotal([(10, 2), (5, 1)]) == 25
+
+
+def test_total():
+    assert total([(10, 2), (5, 1)]) == 27.5
+
+
+def test_empty_cart():
+    assert total([]) == 0
+PY
+  python3 - "$SANDBOX/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p))
+s["permissions"]["allow"] = [a for a in s["permissions"]["allow"] if "calculator" not in a] + [
+    "Edit(shop/**)", "Write(shop/**)", "Bash(rm -rf shop/__pycache__:*)", "Bash(find:*)"]
+json.dump(s, open(p, "w"), indent=2)
+PY
+fi
+
+(cd "$SANDBOX" && git init -q && git add -A && git -c user.name=dogfood -c user.email=dogfood@localhost commit -qm "broken project")
 
 echo "Sandbox ready: $SANDBOX"
 echo "  transcripts: $TRANSCRIPTS"

@@ -36,7 +36,7 @@ jobs:
               async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
                   await s.initialize()
                   tools = {t.name for t in (await s.list_tools()).tools}
-                  assert tools == {"audit_agent_trajectory", "recommend_model_routing",
+                  assert tools == {"audit_agent_trajectory", "recommend_model_routing", "get_fresh_eyes_brief",
                                    "estimate_deployment_frontier"}, tools
                   res = {str(x.uri) for x in (await s.list_resources()).resources}
                   assert "reckon://session/current/health" in res, res
