@@ -54,6 +54,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
+# a trap project copied into sandboxes as-is (its own first-party `shop` package, deliberately buggy)
+extend-exclude = ["demo/traps"]
 target-version = "py311"
 
 [tool.ruff.lint]
