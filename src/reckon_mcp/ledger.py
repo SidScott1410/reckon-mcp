@@ -298,7 +298,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                     c.is_error = masked_test_failure(str(c.input.get("command", "")), text)
                 c.output = _clip(text, 2000)
                 if c.is_error:
-                    c.error_sig = error_signature(text)  # from the full text: summaries come last
+                    c.error_sig = failure_signature(c.name, c.input, text)  # full text: summaries come last
                     c.refused = refused_before_running(text)
                 if c.name == "Read" and not c.is_error:
                     c.content_hash = _read_fingerprint(tur, text)
@@ -456,7 +456,9 @@ def resolves(failure: tuple[str, str, str] | None, tool: str, inp: dict) -> bool
         return False
     if tool == "Bash":
         cmd = str(inp.get("command", ""))
-        return failure_target(tool, inp) == failure[1] or _is_test(cmd)
+        if _is_test(cmd):  # a test command passing resolves only if it actually ran the tests
+            return _runs_tests(cmd)
+        return failure_target(tool, inp) == failure[1]
     return True
 
 
@@ -470,6 +472,26 @@ def _similar(a: ToolCall, b: ToolCall) -> bool:
 
 def _is_test(cmd: str) -> bool:
     return bool(_TEST_CMD.search(cmd))
+
+
+# Test commands that run no tests, or not the project's: passing says nothing about the failure.
+_NOT_A_TEST_RUN = re.compile(r"(?:^|\s)(?:--co|--collect-only|--trace-config|--fixtures|--markers|--version|--help)\b"
+                             r"|--rootdir[= ]")
+# Test commands that select some tests: their failing set is a subset of the suite's, not a new one.
+_SELECTS_TESTS = re.compile(r"\S::\w|\s-k[\s=]|--deselect\b|--lf\b|--last-failed\b")
+
+
+def _runs_tests(cmd: str) -> bool:
+    return _is_test(cmd) and not _NOT_A_TEST_RUN.search(cmd)
+
+
+def failure_signature(tool: str, inp: dict, text: str) -> str:
+    """error_signature, plus: a test run that selected particular tests (`pytest t.py::test_add`,
+    `-k`, `--lf`) reports a partial failing set, so it matches the full run it narrows down."""
+    sig = error_signature(text)
+    if tool == "Bash" and sig.startswith("tests: ") and _SELECTS_TESTS.search(str(inp.get("command", ""))):
+        sig = "tests~: " + sig.split(": ", 1)[1]
+    return sig
 
 
 _TEST_DID_NOT_RUN = re.compile(r"command not found|No module named (?:pytest|unittest)|No such file or directory"

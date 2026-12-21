@@ -48,7 +48,7 @@ from .ledger import (
     RepeatAllowance,
     allowance_covers,
     audit_file,
-    error_signature,
+    failure_signature,
     failure_target,
     format_receipt,
     masked_test_failure,
@@ -266,7 +266,7 @@ def record_tool_use(payload: dict) -> dict:
             elif failed and refused_before_running(_failure_text(payload)):
                 pass  # refused before it ran (permissions): not an attempt; the streak stands as it was
             elif failed:
-                this = [tool, failure_target(tool, inp), error_signature(_failure_text(payload))]
+                this = [tool, failure_target(tool, inp), failure_signature(tool, inp, _failure_text(payload))]
                 if streak and last_failure and same_failure(tuple(last_failure), tuple(this)):
                     streak, loop = streak + 1, loop + new_usd
                 else:  # first failure, or a different one: progress, so a new streak starts here

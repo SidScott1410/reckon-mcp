@@ -34,7 +34,7 @@ Open questions, in priority order:
 
 1. **Base rates.** How often do real agent sessions loop, and what share of spend is loop waste? Unknown. Answering it needs opt-in transcripts from many users, not one machine.
 2. **False trips.** Some retries are legitimate: flaky tests, network waits, a long build. The cost of a false stop is user trust. The threshold (three failures or $1.50) is a starting point, not a measured optimum.
-3. **Does the warning change behaviour?** The hook can tell the model to stop. Whether the model then recovers better than it would have alone is an empirical question. It needs an A/B on matched tasks.
+3. **Does the warning change behaviour?** A first A/B (40 live Haiku sessions on the stale-bytecode trap, 20 with the breaker and 20 without) found no difference in outcome, mean cost or turns: every run recovered either way, because Haiku tends to find the bug on its own a few runs later. The one difference was a narrower spread of cost with the breaker (p = 0.004, a test chosen after seeing the data), which suggests its value is in cutting off long loops rather than shortening typical ones. Testing that needs traps where models unaided loop for longer, more runs, and a stronger model.
 4. **Verified progress beyond tests.** "A test passed" is a strong signal, but many tasks have no tests. A general notion of verified progress is the hard part of the served-token idea applied to agents.
 
 The bet underneath all of it is the Missing Meter's: whoever meters the work defines the business. Agents will be bought by the outcome, and the outcome has to be measured in a unit both sides can check.

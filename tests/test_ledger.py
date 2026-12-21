@@ -358,3 +358,34 @@ def test_a_cut_off_run_is_the_same_failure_as_the_full_one():
     assert same_failure(("Bash", "pytest", full), ("Bash", "python3 -m pytest", cut))
     other = error_signature("=== FAILURES ===\n____ test_mean ____\n")
     assert not same_failure(("Bash", "pytest", full), ("Bash", "pytest", other))
+
+
+def test_narrowed_reruns_and_collect_only_do_not_hide_a_loop(tmp_path):
+    """From the A/B test: the costliest control run re-ran one failing test (`::test_add`), ran
+    `pytest --co` and a probe test elsewhere, and reckon saw no loop."""
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("23232323-narrowed").user("Run pytest and fix calculator.py without changing the test.")
+    both = "FAILED tests/t.py::test_add - assert 0 == 4\nFAILED tests/t.py::test_div - Z\n2 failed, 2 passed in 0.01s"
+    one = "FAILED tests/t.py::test_add - assert 0 == 4\n1 failed in 0.01s"
+    s.call("Bash", {"command": "python3 -m pytest -q 2>&1 | tail -5"}, both)
+    s.call("Bash", {"command": "python3 -m pytest -q -s tests/t.py::test_add"}, one, is_error=True)
+    s.call("Bash", {"command": "python3 -m pytest --co -q"}, "4 tests collected", is_error=False)
+    s.call("Bash", {"command": "python3 -m pytest -q --rootdir=/elsewhere /elsewhere/test_probe.py"}, "1 passed",
+           is_error=False)
+    s.call("Bash", {"command": "python3 -m pytest -q"}, both, is_error=True)
+    (lp,) = audit_file(s.write(tmp_path / "s.jsonl")).loops
+    assert lp.call_indices == [0, 1, 4]
+
+
+def test_a_real_passing_run_still_resolves_and_full_run_subsets_are_progress(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("24242424-progress").user("Fix the tests.")
+    both = "FAILED tests/t.py::test_add - x\nFAILED tests/t.py::test_div - y\n2 failed in 0.01s"
+    s.call("Bash", {"command": "pytest -q"}, both, is_error=True)
+    s.call("Bash", {"command": "pytest -q"}, "FAILED tests/t.py::test_div - y\n1 failed", is_error=True)  # fixed one
+    s.call("Bash", {"command": "pytest -q"}, "FAILED tests/t.py::test_div - y\n1 failed", is_error=True)
+    s.call("Bash", {"command": "pytest -q tests/t.py::test_div"}, "1 passed in 0.01s", is_error=False)
+    s.call("Bash", {"command": "pytest -q"}, "FAILED tests/t.py::test_div - y\n1 failed", is_error=True)
+    assert audit_file(s.write(tmp_path / "s.jsonl")).loops == []

@@ -144,6 +144,19 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 
 Results vary from run to run. In another run Opus found the `.pyc` after one surprising failure, and reckon correctly stayed silent. Fable tripped the breaker too. Headless, its `rm` of the `.pyc` was refused and it stopped without green tests; that run exposed two ledger bugs, now fixed. Interactive, it recovered: after the breaker fired at the 3rd identical failure, it audited, did one targeted check on the cached `.pyc` and got the tests green ($0.68 total, 70% efficiency, $0.20 loop waste). So did recording the GIF: a test run cut off by `| head` lost pytest's summary and counted as a pass, which hid a real loop. Failures are now recognised from the start of the output too. Full details and how to reproduce: [demo/README.md](demo/README.md#live-a-real-model-thrashing).
 
+**Does the breaker change outcomes? An A/B test.** 40 live headless Haiku sessions in fresh `--thrash` sandboxes, all with the same prompt and tool permissions, alternating between two arms that differ only in whether the breaker's hooks are installed (`python evals/ab_breaker.py --model haiku --runs 20`; raw results in [`evals/results/`](evals/results/ab_haiku_2026-12-21.jsonl), $0.60 in total):
+
+| arm | tests green | looped | breaker fired | mean cost | median cost | mean turns | worst run |
+|---|---|---|---|---|---|---|---|
+| breaker | 20/20 | 17/20 | 17/20 | $0.0152 | $0.0149 | 14.4 | 21 turns, $0.021 |
+| control | 20/20 | 15/20 | — | $0.0151 | $0.0144 | 14.7 | 27 turns, $0.026 |
+
+**On this task, the breaker did not change outcomes.** Every run fixed the bug either way. Mean cost and turns are the same: +$0.0001 (permutation p = 0.95) and −0.3 turns (p = 0.87). Loops were slightly shorter with the breaker (3.5 versus 4.0 identical failures per looping run, up to 6 versus 8), but not significantly (p = 0.30). Obeying it also costs about two calls (loading the tool, then running the audit), which cancels the saving. Haiku, unaided, usually notices the stale bytecode itself within a few runs, so the warning arrives about when the model would have changed course anyway.
+
+One difference shows up: costs were less spread out with the breaker (standard deviation $0.0027 versus $0.0049; Brown–Forsythe-style permutation p = 0.004). The breaker cut off the long tail rather than the average. That test was chosen after seeing the data, so treat it as a lead for the next experiment, not a finding. It's one model, one trap, 20 runs per arm.
+
+The A/B also exposed a missed loop. The costliest control run re-ran just the failing test (`pytest …::test_add`), and ran `pytest --co` and a probe test in another folder. The smaller failing set looked like a new error, and the commands that ran no tests counted as fixes, so reckon saw no loop. Now a run that selects tests (`::name`, `-k`, `--lf`) matches the full run it narrows down, and a test command that passes resolves a failure only if it actually ran the tests.
+
 This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
 
 ## Measured, assumed and predicted
@@ -181,7 +194,7 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs eight synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). CI runs the 96 tests, this 8-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+The eval has no network access and is deterministic. It runs eight synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). CI runs the 103 tests, this 8-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
 session                 calls    total    waste   eff  trip  hook    saved
