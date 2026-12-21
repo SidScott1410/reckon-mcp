@@ -36,7 +36,7 @@ import sys
 import time
 from pathlib import Path
 
-from .ledger import audit_file, format_receipt
+from .ledger import audit_file, format_receipt, masked_test_failure
 from .pricing import usage_cost_usd
 
 DEFAULT_MAX_FAILURES = 3
@@ -126,6 +126,12 @@ def is_failure(payload: dict) -> bool:
     if payload.get("hook_event_name") == "PostToolUseFailure" or payload.get("error"):
         return True
     r = payload.get("tool_response")
+    if payload.get("tool_name") == "Bash":
+        inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        out = (f"{r.get('stdout', '')}\n{r.get('stderr', '')}" if isinstance(r, dict)
+               else r if isinstance(r, str) else "")
+        if masked_test_failure(str(inp.get("command", "")), out):
+            return True
     if isinstance(r, str):
         s = r.lstrip().lower()
         return s.startswith(("error", "exit code", "<tool_use_error>"))

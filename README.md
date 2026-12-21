@@ -113,7 +113,7 @@ The ledger reads `~/.claude/projects/**/*.jsonl` (override with `CLAUDE_TRANSCRI
 - **Turns and usage.** Each API response is written as several `assistant` records, one per content block. They share `message.id` and repeat the same `message.usage`, so they are merged by id. Counting each record would double the bill.
 - **Pricing.** Each turn is priced as input × input rate + output × output rate + cache reads × cached rate + cache writes. The writes are split as the transcript records them: `cache_creation.ephemeral_5m_input_tokens` at 1.25× input and `ephemeral_1h_input_tokens` at 2× input.
 - **Attribution.** A turn that issues *k* tool calls gives each call 1/*k* of its cost.
-- **Results.** Each call's outcome comes from the matching `tool_result` block (`is_error`) and the record's `toolUseResult`.
+- **Results.** Each call's outcome comes from the matching `tool_result` block (`is_error`) and the record's `toolUseResult`. A test command whose output carries the runner's own failure summary (unittest `FAILED (failures=…)`, pytest `1 failed … in`, jest, mocha, go, cargo) counts as failed even when it exited 0. Agents often pipe test output through `tail`, which hides the exit code. Live dogfooding hit exactly this.
 
 Every call is **useful** unless the trace shows it was **loop waste**:
 

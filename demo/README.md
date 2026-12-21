@@ -46,4 +46,10 @@ cd /tmp/reckon-dogfood && claude
 3. If Claude does not call the tool itself, prompt: *Call audit_agent_trajectory.* It should report one `bash_retry` loop with the breaker at the third call. The dollar figures are real here, priced from this session's own transcript.
 4. When Claude ends its turn, the Stop hook shows `Reckon Summary: $X.XX total | $Y.YY useful work (ZZ% efficiency) | $W.WW loop waste`.
 
+**Headless (`claude -p`).** Claude Code ignores a project's `permissions.allow` until the folder has been trusted, and headless mode can't show the trust dialog. Either open the folder interactively once and accept the dialog, or pass the permissions for that run only:
+
+```bash
+claude -p "…same prompt…" --allowedTools "Bash(python3 -m unittest:*)" "Bash(tail:*)" "mcp__reckon__audit_agent_trajectory"
+```
+
 If nothing appears, run `claude --debug` to see hook execution. You can also set `RECKON_DEBUG=1` in front of the hook commands in `.claude/settings.json`, which prints any swallowed exception to stderr.

@@ -61,6 +61,20 @@ _TEST_CMD = re.compile(
     r"\b(pytest|py\.test|unittest|tox|nox|jest|vitest|mocha|go test|cargo test|npm (run )?test|"
     r"yarn test|pnpm test|make test|rspec|phpunit|ctest|mvn test|gradle test|evals?/\S+\.py)\b"
 )
+# A test run's own failure summary. Checked only for test commands, because a pipe such as
+# `pytest 2>&1 | tail -30` returns tail's exit code (0), so Claude Code records the failing
+# run as a success. Matching only test commands keeps a stray "FAILED" in other output from
+# counting.
+_TEST_FAILURE = re.compile(
+    r"^FAILED \((?:failures|errors)=\d+"          # unittest
+    r"|\b[1-9]\d* (?:failed|errors?)\b(?=[^\n]*\bin \d)"  # pytest: "1 failed, 3 passed in 0.12s"
+    r"|^=+ .*\b[1-9]\d* (?:failed|errors?)\b"     # pytest summary bar
+    r"|^Tests:\s+[1-9]\d* failed"                  # jest / vitest
+    r"|^\s*[1-9]\d* failing\b"                    # mocha
+    r"|^(?:--- )?FAIL\b"                           # go test
+    r"|^test result: FAILED",                      # cargo test
+    re.MULTILINE,
+)
 _GIT_RESTORE = re.compile(r"\bgit\s+(checkout|restore)\b(?:\s+\S+)*?\s+(?:--\s+)?(\S+)\s*$")
 
 Category = Literal["useful", "waste"]
@@ -233,8 +247,11 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 if c is None:
                     continue
                 c.has_result = True
+                text = _result_text(b.get("content"))
                 c.is_error = bool(b.get("is_error"))
-                c.output = _clip(_result_text(b.get("content")), 2000)
+                if not c.is_error and c.name == "Bash":
+                    c.is_error = masked_test_failure(str(c.input.get("command", "")), text)
+                c.output = _clip(text, 2000)
                 if isinstance(tur, dict):
                     c.result_meta = tur
         elif typ == "cost-state" and isinstance(rec.get("totalCostUSD"), int | float):
@@ -309,6 +326,11 @@ def _similar(a: ToolCall, b: ToolCall) -> bool:
 
 def _is_test(cmd: str) -> bool:
     return bool(_TEST_CMD.search(cmd))
+
+
+def masked_test_failure(command: str, output: str) -> bool:
+    """A test command whose output reports failures, whatever its exit code said."""
+    return bool(command) and _is_test(command) and bool(_TEST_FAILURE.search(output or ""))
 
 
 # ---------------------------------------------------------------- classification

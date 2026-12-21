@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from reckon_mcp import hooks
-from reckon_mcp.synthetic import bash_retry_loop, clean_recovered
+from reckon_mcp.synthetic import bash_retry_loop, clean_recovered, piped_test_loop
 
 EXE = shutil.which("reckon-hook") or os.path.join(os.path.dirname(sys.executable), "reckon-hook")
 
@@ -108,3 +108,22 @@ def test_incremental_cost_matches_full_parse(tmp_path):
 ])
 def test_is_failure(resp, expected):
     assert hooks.is_failure({"hook_event_name": "PostToolUse", "tool_response": resp}) is expected
+
+
+def test_breaker_fires_when_a_pipe_hides_the_failing_exit_code(tmp_path):
+    s = piped_test_loop()
+    assert all(pl["hook_event_name"] == "PostToolUse" for pl in s.payloads)  # Claude Code saw "success"
+    outputs = [run(["post-tool-use"], pl).stdout for pl in s.replay(tmp_path / "s.jsonl")]
+    assert [bool(o.strip()) for o in outputs] == [False, False, True]
+    out = json.loads(outputs[2])
+    assert out["decision"] == "block" and "3 consecutive failures" in out["reason"]
+
+
+def test_piped_test_output_that_passes_is_not_a_failure():
+    ok = {"stdout": "Ran 4 tests in 0.001s\n\nOK", "stderr": ""}
+    assert not hooks.is_failure({"tool_name": "Bash", "hook_event_name": "PostToolUse",
+                                 "tool_input": {"command": "python3 -m unittest | tail"}, "tool_response": ok})
+    # "FAILED" printed by a command that is not a test run does not count
+    grep = {"stdout": "FAILED (failures=1)", "stderr": ""}
+    assert not hooks.is_failure({"tool_name": "Bash", "hook_event_name": "PostToolUse",
+                                 "tool_input": {"command": "grep FAILED ci.log"}, "tool_response": grep})

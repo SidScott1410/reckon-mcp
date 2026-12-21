@@ -122,3 +122,12 @@ def test_receipt_format():
     assert format_receipt(2.0, 1.5, 0.5) == \
         "Reckon Summary: $2.00 total | $1.50 useful work (75% efficiency) | $0.50 loop waste"
     assert format_receipt(0, 0, 0).endswith("(100% efficiency) | $0.00 loop waste")
+
+
+def test_ledger_counts_piped_test_failures_as_a_bash_retry_loop(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import piped_test_loop
+    path = piped_test_loop().write(tmp_path / "s.jsonl")
+    r = audit_file(path)
+    assert [c.is_error for c in r.calls] == [True, True, True]
+    assert [lp.kind for lp in r.loops] == ["bash_retry"] and r.loops[0].trip_index == 2

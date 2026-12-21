@@ -113,6 +113,19 @@ PASS = "....                                                                    
 ASSERT = "FAILED tests/test_calc.py::test_add - assert 3 == 4\n1 failed, 3 passed in 0.11s"
 
 
+UNITTEST_FAIL = ("F.E.\n======\nFAIL: test_add\nAssertionError: 0 != 4\n----\nRan 4 tests in 0.001s\n\n"
+                 "FAILED (failures=1, errors=1)")
+
+
+def piped_test_loop(n: int = 3) -> Session:
+    """Found in live dogfooding: `unittest 2>&1 | tail` exits 0 (tail's code), so Claude Code
+    records each failing run as a success and only the output shows the failure."""
+    s = Session("44444444-piped-tests").user("Run the tests three times to check for flakiness.")
+    for _ in range(n):
+        s.call("Bash", {"command": "python3 -m unittest 2>&1 | tail -30"}, UNITTEST_FAIL, is_error=False,
+               tool_use_result={"stdout": UNITTEST_FAIL, "stderr": "", "interrupted": False, "isImage": False})
+    return s
+
 def clean_feature() -> Session:
     s = Session("11111111-clean-feature").user("Add a subtract() function with a test.")
     s.call("Read", {"file_path": "/work/demo/src/calc.py"}, "def add(a, b):\n    return a + b\n")
