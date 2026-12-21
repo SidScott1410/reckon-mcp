@@ -6,7 +6,8 @@
 #   vhs demo/live.tape                     # -> assets/live.gif
 #
 # Permission prompts for commands outside the sandbox's allow list will pause the run; the
-# allow list covers the usual ones (pytest, cat, ls, git status/diff, Read, Edit calculator.py).
+# allow list covers what the test runs used (pytest, python -c, cat, ls, git, rm of __pycache__, Read,
+# Edit/Write of calculator.py). It's a throwaway sandbox; review demo/make-sandbox.sh before widening it.
 Output assets/live.gif
 
 Require claude

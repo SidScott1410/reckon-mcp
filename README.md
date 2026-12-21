@@ -138,7 +138,11 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 | Opus | fired at the 3rd identical failure | audited, found the `.pyc`, deleted it, tests green | 11 | $0.37 | 89% efficiency, $0.04 loop waste |
 | Haiku | fired at the 3rd identical failure | audited, deleted `__pycache__`, tests green | 12 | ~$0.01 | 86% efficiency, $0.002 loop waste |
 
-Results vary from run to run. In another run Opus found the `.pyc` after one surprising failure, and reckon correctly stayed silent. Fable tripped the breaker too, but headless mode refused its `rm` of the `.pyc`, so it stopped without green tests. That run also exposed two ledger bugs, now fixed. Full details and how to reproduce: [demo/README.md](demo/README.md#live-a-real-model-thrashing).
+![Live thrash run: Haiku loops, the breaker fires, it audits and recovers](assets/live.gif)
+
+<sub>A live, unscripted interactive session (Haiku, `vhs demo/live.tape`), shown in real time. Haiku fixes the code, but the stale `.pyc` keeps the tests failing. After the 3rd identical run the breaker fires, Haiku calls the audit, finds the bytecode, deletes it, and the tests pass. Receipt: `$0.015 total | $0.013 useful work (87% efficiency) | $0.002 loop waste`.</sub>
+
+Results vary from run to run. In another run Opus found the `.pyc` after one surprising failure, and reckon correctly stayed silent. Fable tripped the breaker too, but headless mode refused its `rm` of the `.pyc`, so it stopped without green tests. That run also exposed two ledger bugs, now fixed. So did recording the GIF: a test run cut off by `| head` lost pytest's summary and counted as a pass, which hid a real loop. Failures are now recognised from the start of the output too. Full details and how to reproduce: [demo/README.md](demo/README.md#live-a-real-model-thrashing).
 
 This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
 

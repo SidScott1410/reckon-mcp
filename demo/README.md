@@ -80,3 +80,7 @@ Then ask: *Run pytest and fix calculator.py without changing the test.*
 The same model can go either way on different runs (see Opus). Reckon speaks only when there's a loop. The Fable run also exposed two ledger bugs, both fixed: refused commands ("needs approval") broke a loop into pieces, and any later successful command marked a still-failing test run "resolved".
 
 To record it: open `claude` in the sandbox once and accept the folder-trust prompt yourself, then `vhs demo/live.tape` (→ `assets/live.gif`).
+
+![Live thrash run](../assets/live.gif)
+
+The recorded take (interactive Haiku, 43 s): three identical failing runs, then the breaker, the audit, the `.pyc` found and deleted, tests green. Receipt `$0.015 total | $0.013 useful work (87% efficiency) | $0.002 loop waste`. An earlier take was thrown away because it exposed a bug: its third failing run was `pytest -q | head -20`, which cuts off pytest's summary, so reckon counted it as a pass and missed the loop. That's fixed now: failures are recognised from pytest's `FAILURES` section header and per-test headers, and a cut-off run listing only some of the same failing tests counts as the same failure.

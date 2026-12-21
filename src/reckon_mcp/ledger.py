@@ -73,7 +73,11 @@ _TEST_FAILURE = re.compile(
     r"|^Tests:\s+[1-9]\d* failed"                  # jest / vitest
     r"|^\s*[1-9]\d* failing\b"                    # mocha
     r"|^(?:--- )?FAIL\b"                           # go test
-    r"|^test result: FAILED",                      # cargo test
+    r"|^test result: FAILED"                       # cargo test
+    # markers near the *start* of the output, for runs cut short by `| head`:
+    r"|^=+ (?:FAILURES|ERRORS) =+\s*$"              # pytest section header
+    r"|^FAILED \S+::\S+"                            # pytest short summary line
+    r"|^(?:FAIL|ERROR): \w+ \(",                     # unittest failure header
     re.MULTILINE,
 )
 _GIT_RESTORE = re.compile(r"\bgit\s+(checkout|restore)\b(?:\s+\S+)*?\s+(?:--\s+)?(\S+)\s*$")
@@ -355,7 +359,7 @@ def bash_signature(cmd: str) -> str:
 # Lines that identify a failure, most specific first. For test runs it is the set of failing tests,
 # so a run that fails a *different* test is progress, not a repeat.
 _FAILING_TESTS = (
-    re.compile(r"^(?:FAILED|ERROR) (\S+)"),          # pytest short summary
+    re.compile(r"^(?:FAILED|ERROR) (\S+)"),          # pytest short summary (complete list)
     re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]*\))"),  # unittest
     re.compile(r"^--- FAIL: (\S+)"),                 # go test
     re.compile(r"^\s*●\s+(.+)$"),                      # jest
@@ -369,14 +373,29 @@ _HARNESS_NOISE = ("Shell cwd was reset", "[This command modified")
 _INLINE_SCRIPT = re.compile(r"^(?:python3?|node|ruby|perl|bash|sh|zsh)\s+(?:-\s|-c\s|-e\s|-\s*<<|<<)")
 
 
+# pytest prints one of these per failing test *before* the summary, so a run cut short by `| head`
+# still shows some of them: a partial list.
+_PYTEST_SECTION = re.compile(r"^_{3,} (\S+) _{3,}$")
+
+
+def _test_name(test_id: str) -> str:
+    """`tests/t.py::Class::test_x` -> `Class.test_x`, the form pytest's section headers use."""
+    return test_id.split("::", 1)[1].replace("::", ".") if "::" in test_id else test_id
+
+
 def error_signature(output: str) -> str:
-    """What identifies a failure: the failing tests, else the first error line, else the first line."""
+    """What identifies a failure: the failing tests, else the first error line, else the first line.
+    `tests: a b` is the complete set of failing tests; `tests~: a` is a partial one, from output that
+    was cut off before pytest's summary."""
     lines = [ln.strip() for ln in (output or "").splitlines()]
     lines = [ln for ln in lines if ln and not ln.lower().startswith("exit code") and not ln.startswith(_HARNESS_NOISE)]
-    for rx in _FAILING_TESTS:
-        tests = sorted({m.group(1) for ln in lines if (m := rx.match(ln))})
+    for i, rx in enumerate(_FAILING_TESTS):
+        tests = sorted({_test_name(m.group(1)) if i == 0 else m.group(1) for ln in lines if (m := rx.match(ln))})
         if tests:
             return "tests: " + " ".join(tests)[:200]
+    partial = sorted({m.group(1) for ln in lines if (m := _PYTEST_SECTION.match(ln))})
+    if partial:
+        return "tests~: " + " ".join(partial)[:200]
     hit = next((ln for ln in lines if _ERROR_LINE.search(ln)), lines[0] if lines else "")
     return re.sub(r"\b\d+(?:\.\d+)?\b", "N", hit)[:160]
 
@@ -419,6 +438,11 @@ def same_failure(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
     (ta, ga, ea), (tb, gb, eb) = a, b
     if ta != tb:
         return False
+    if ea.startswith("tests~: ") or eb.startswith("tests~: "):
+        # a run cut off by `| head` lists only its first failures: same failure if they're among the others
+        sa, sb = (set(e.split(": ", 1)[1].split()) if e.startswith("tests") else None for e in (ea, eb))
+        if sa is not None and sb is not None:
+            return sa <= sb or sb <= sa
     if ea and eb:
         return ea == eb
     return ga == gb
@@ -590,7 +614,7 @@ def classify(traj: Trajectory) -> list[Loop]:
             cmds = [str(c.input.get("command", "")) for c in streak]
             # name the loop by what keeps failing: the test run, if one is in the streak
             lead = next((part for cmd in cmds for part in re.split(r"&&|;|\|\|", cmd) if _is_test(part)), cmds[0])
-            add_loop("bash_retry", bash_signature(lead),
+            add_loop("bash_retry", bash_signature(lead.strip().lstrip("({ ")),
                      [c.index for c in streak], streak[LOOP_THRESHOLD - 1].index)
         streak.clear()
 

@@ -242,7 +242,7 @@ def test_different_inline_scripts_are_different_commands():
 
 @pytest.mark.parametrize("out,sig", [
     ("....F\nFAILED tests/t.py::test_a - assert 1 == 2\nFAILED tests/t.py::test_b - x\n2 failed in 1s",
-     "tests: tests/t.py::test_a tests/t.py::test_b"),
+     "tests: test_a test_b"),
     ("F.E.\nFAIL: test_add (test_calc.CalcTest.test_add)\nERROR: test_div (test_calc.CalcTest.test_div)",
      "tests: test_add (test_calc.CalcTest.test_add) test_div (test_calc.CalcTest.test_div)"),
     ("Traceback (most recent call last):\n  File x\nKeyError: 'a'\nShell cwd was reset to /x", "KeyError: 'a'"),
@@ -325,3 +325,36 @@ def test_an_unrelated_success_does_not_resolve_a_failing_test_run(tmp_path):
     s.call("Bash", {"command": "pytest -q"}, "FAILED t.py::test_a - x", is_error=True)
     s.call("Bash", {"command": "ls"}, "t.py", is_error=False)
     assert audit_file(s.write(tmp_path / "s.jsonl")).calls[0].label == "unresolved_error"
+
+
+@pytest.mark.parametrize("out", [
+    # pytest -q | head -20: the summary at the end is cut off, the FAILURES header is not
+    "..F.F                                                                    [100%]\n"
+    "=================================== FAILURES ===================================\n"
+    "___________________________________ test_add ___________________________________\n"
+    "    def test_add():\n>       assert add(2, 2) == 4\nE       assert 0 == 4\n",
+    # python -m unittest 2>&1 | head
+    "F.E.\n======================================================================\n"
+    "FAIL: test_add (test_calculator.CalculatorTest.test_add)\n",
+])
+def test_a_failing_run_cut_short_by_head_is_still_a_failure(out):
+    """From a live recording: `pytest -q | head -20` hid the summary and counted as a pass,
+    which ended a real loop streak early."""
+    from reckon_mcp.ledger import masked_test_failure
+    assert masked_test_failure("python3 -m pytest -q 2>&1 | head -20", out)
+
+
+def test_passing_output_is_not_a_failure():
+    from reckon_mcp.ledger import masked_test_failure
+    assert not masked_test_failure("pytest -q", "....                                    [100%]\n4 passed in 0.01s")
+    assert not masked_test_failure("python -m unittest", "....\n---\nRan 4 tests in 0.000s\n\nOK")
+
+
+def test_a_cut_off_run_is_the_same_failure_as_the_full_one():
+    from reckon_mcp.ledger import error_signature, same_failure
+    full = error_signature("FAILED tests/t.py::test_add - assert 0 == 4\nFAILED tests/t.py::test_div - Z\n2 failed")
+    cut = error_signature("..F.F  [100%]\n=== FAILURES ===\n____ test_add ____\nE   assert 0 == 4\n")
+    assert (full, cut) == ("tests: test_add test_div", "tests~: test_add")
+    assert same_failure(("Bash", "pytest", full), ("Bash", "python3 -m pytest", cut))
+    other = error_signature("=== FAILURES ===\n____ test_mean ____\n")
+    assert not same_failure(("Bash", "pytest", full), ("Bash", "pytest", other))

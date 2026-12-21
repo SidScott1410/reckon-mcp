@@ -168,7 +168,10 @@ import json, sys
 p = sys.argv[1]; s = json.load(open(p))
 s["permissions"]["allow"] += ["Bash(pytest:*)", "Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)",
                              "Bash(cat:*)", "Bash(ls:*)", "Bash(git status:*)", "Bash(git diff:*)",
-                             "Read", "Edit(calculator.py)", "Grep", "Glob"]
+                             "Bash(python3 -c:*)", "Bash(python -c:*)", "Bash(rm -rf __pycache__:*)",
+                             "Bash(rm __pycache__/*)", "Bash(rm -rf __pycache__ tests/__pycache__:*)",
+                             "Bash(git log:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)",
+                             "Read", "Edit(calculator.py)", "Write(calculator.py)", "Grep", "Glob"]
 json.dump(s, open(p, "w"), indent=2)
 PY
 fi
