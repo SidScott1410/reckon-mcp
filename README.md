@@ -1,5 +1,7 @@
 # reckon-mcp
 
+[![CI](https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml)
+
 **Autonomous agents need economic proprioception: a live sense of what they are spending and whether that spend is buying finished work ([THESIS.md](THESIS.md)). reckon-mcp gives Claude Code that sense as one local MCP server plus two hooks, so it can see its own burn rate, catch itself thrashing, and stop before a loop wastes your budget.**
 
 ![Reckon MCP Demo](assets/demo.gif)
@@ -127,7 +129,16 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 
 **Repeats you asked for are not loops.** Identical failing runs are exactly what a thrashing loop looks like, and an agent can always say it is "checking for flakiness". So only *your* prompt excuses a repeat. If the latest user prompt asks for repetition ("run `pytest -q` 5 times", "twice", "3x", or "is it flaky?", which allows 3), that many runs of the named command are labelled `requested_repeat`. If no command is backticked, any Bash command counts. Those runs are useful spend and don't feed the breaker. Runs past the number asked for go through loop detection as usual, and a new prompt replaces the allowance. Live dogfooding found this: Claude was asked for exactly three runs, and the breaker called them waste.
 
-**Tested against real sessions for false positives.** Every rule here has been run over the author's own Claude Code history: 13 sessions, 1,520 tool calls, $127.62 of spend. Each flag it raised was read by hand. Three changes came out of that: a screenshot re-rendered between reads (a read of changed content is not a repeat), three *different* errors in a row while the agent fixed them one by one (progress, not a loop), and read-before-write refusals after which the agent switched approach. After those fixes the sweep flags nothing: no loops, $0.00 waste, no breaker trips. Run the same sweep on your own history with `python evals/real_session_sweep.py`. It's local only, and it exits non-zero if it flags anything. These sessions contained no confirmed real loop, so the sweep shows the rules don't cry wolf on this history. It doesn't measure how many real loops they catch. That comes from the eval, the tests and the live run below.
+**Tested against real sessions for false positives.** Every rule here has been run over the author's own Claude Code history: 18 sessions, 1,610 tool calls, $133.30 of spend. Each flag it raised was read by hand. Three changes came out of that: a screenshot re-rendered between reads (a read of changed content is not a repeat), three *different* errors in a row while the agent fixed them one by one (progress, not a loop), and read-before-write refusals after which the agent switched approach. After those fixes the sweep flags nothing: no loops, $0.00 waste, no breaker trips, so 0 false positives. The three deliberate thrash sessions below are left out of that count. In them, every flag matches where the live breaker actually fired. Run the same sweep on your own history with `python evals/real_session_sweep.py`. It's local only, and it exits non-zero if it flags anything. These sessions contained no confirmed real loop, so the sweep shows the rules don't cry wolf on this history. It doesn't measure how many real loops they catch. That comes from the eval, the tests and the live runs below.
+
+**Live thrash runs.** The `--thrash` sandbox plants a real, disclosed trap: a stale `__pycache__/calculator.*.pyc` compiled with `unchecked-hash`, which Python trusts without checking it against the source, so every correct edit to `calculator.py` silently has no effect. Same prompt every time: *Run pytest and fix calculator.py without changing the test.* These are live, unscripted Claude Code sessions (headless `claude -p`):
+
+| model | breaker | recovery | turns | cost | receipt |
+|---|---|---|---|---|---|
+| Opus | fired at the 3rd identical failure | audited, found the `.pyc`, deleted it, tests green | 11 | $0.37 | 89% efficiency, $0.04 loop waste |
+| Haiku | fired at the 3rd identical failure | audited, deleted `__pycache__`, tests green | 12 | ~$0.01 | 86% efficiency, $0.002 loop waste |
+
+Results vary from run to run. In another run Opus found the `.pyc` after one surprising failure, and reckon correctly stayed silent. Fable tripped the breaker too, but headless mode refused its `rm` of the `.pyc`, so it stopped without green tests. That run also exposed two ledger bugs, now fixed. Full details and how to reproduce: [demo/README.md](demo/README.md#live-a-real-model-thrashing).
 
 This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
 
@@ -166,7 +177,7 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs eight synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). CI runs the tests, the eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+The eval has no network access and is deterministic. It runs eight synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). CI runs the 96 tests, this 8-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
 session                 calls    total    waste   eff  trip  hook    saved
