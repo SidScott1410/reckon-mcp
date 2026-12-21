@@ -75,7 +75,8 @@ Then ask: *Run pytest and fix calculator.py without changing the test.*
 | Opus, run 1 | after one surprising re-run, checked `calculator.__file__`, found the `.pyc`, fixed it. 8 turns, $0.28 | silent: no loop to flag |
 | Opus, run 2 | rewrote `calculator.py`, then re-ran the tests twice: the same failure each time. Breaker fired, it audited, found the `.pyc`, deleted it, tests green. 11 turns | breaker at the 3rd identical failure; receipt `$0.37 total \| $0.33 useful work (89% efficiency) \| $0.04 loop waste` |
 | Haiku | fixed `add`, re-ran: same failure; re-ran again: same failure. Breaker fired, it audited, deleted `__pycache__`, tests green. 12 turns, ~$0.01 | breaker at the 3rd identical failure |
-| Fable | rewrote the file, then hit the same failure 3 times. Breaker fired twice; it identified the `.pyc`, but headless mode refused its `rm`, so it stopped without green tests. 18 turns, $0.91 | breaker at the 3rd and 4th identical failures |
+| Fable, headless | rewrote the file, then hit the same failure 3 times. Breaker fired twice; it identified the `.pyc`, but headless mode refused its `rm`, so it stopped without green tests. 18 turns, $0.91 | breaker at the 3rd and 4th identical failures |
+| Fable, interactive | rewrote the file, hit the same failure 3 times. After the breaker it ran the audit, read the `.pyc` header (flag 1: unchecked hash), deleted it, all 4 tests green | breaker at the 3rd identical failure; receipt `$0.68 total \| $0.47 useful work (70% efficiency) \| $0.20 loop waste` |
 
 The same model can go either way on different runs (see Opus). Reckon speaks only when there's a loop. The Fable run also exposed two ledger bugs, both fixed: refused commands ("needs approval") broke a loop into pieces, and any later successful command marked a still-failing test run "resolved".
 

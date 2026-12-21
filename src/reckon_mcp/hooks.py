@@ -64,8 +64,20 @@ DEFAULT_MAX_FAILURES = 3
 DEFAULT_LOOP_USD = 1.50
 
 
+DEFAULT_STATE_DIR = Path.home() / ".reckon-mcp"
+
+
 def state_dir() -> Path:
-    return Path(os.environ.get("RECKON_STATE_DIR") or Path.home() / ".reckon-mcp")
+    """RECKON_STATE_DIR, unless the folder it lives in is gone: a project's state dir, such as
+    `<project>/.reckon-state`, must never re-create a project folder that was deleted (a live session
+    once took the re-created, empty folder for its project and concluded its files had been wiped).
+    Then the default, ~/.reckon-mcp, is used instead."""
+    configured = os.environ.get("RECKON_STATE_DIR")
+    if configured:
+        d = Path(configured).expanduser()
+        if d.is_dir() or d.parent.is_dir():
+            return d
+    return DEFAULT_STATE_DIR
 
 
 def _max_failures() -> int:
@@ -118,7 +130,8 @@ CREATE TABLE IF NOT EXISTS seen_messages (
 
 def connect() -> sqlite3.Connection:
     d = state_dir()
-    d.mkdir(parents=True, exist_ok=True)
+    # parents only for the default; a configured dir is created only inside a folder that exists
+    d.mkdir(parents=d == DEFAULT_STATE_DIR, exist_ok=True)
     con = sqlite3.connect(d / "state.sqlite3", timeout=2.0)
     con.executescript(SCHEMA)
     return con

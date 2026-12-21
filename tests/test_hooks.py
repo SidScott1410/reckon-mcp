@@ -258,3 +258,22 @@ def test_a_refused_call_does_not_fire_or_reset_the_breaker(tmp_path):
     _bash(s, "rm __pycache__/c.pyc", refused)
     _bash(s, "pytest -q", fail)
     assert _hook_fires(s, tmp_path) == [2, 4]
+
+
+def test_hook_never_recreates_a_deleted_project_folder(tmp_path, monkeypatch):
+    """From a live session: the sandbox was deleted mid-session, the next hook call re-created it
+    (holding only .reckon-state), and Claude took that for its project with every file wiped."""
+    from reckon_mcp.synthetic import Session
+    project = tmp_path / "project"
+    home = tmp_path / "home"
+    monkeypatch.setattr(hooks, "DEFAULT_STATE_DIR", home / ".reckon-mcp")
+    monkeypatch.setenv("RECKON_STATE_DIR", str(project / ".reckon-state"))
+    s = Session("22222222-deleted-project").user("Fix it.")
+    s.call("Bash", {"command": "pytest -q"}, "FAILED t.py::test_a - x", is_error=True)
+    (payload,) = list(s.replay(tmp_path / "s.jsonl"))
+    hooks.record_tool_use(payload)
+    assert not project.exists()
+    assert (home / ".reckon-mcp" / "state.sqlite3").exists()
+    project.mkdir()
+    hooks.record_tool_use(payload)
+    assert (project / ".reckon-state" / "state.sqlite3").exists()
