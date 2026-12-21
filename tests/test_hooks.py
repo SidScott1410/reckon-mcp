@@ -127,3 +127,16 @@ def test_piped_test_output_that_passes_is_not_a_failure():
     grep = {"stdout": "FAILED (failures=1)", "stderr": ""}
     assert not hooks.is_failure({"tool_name": "Bash", "hook_event_name": "PostToolUse",
                                  "tool_input": {"command": "grep FAILED ci.log"}, "tool_response": grep})
+
+
+def test_hook_does_not_trip_on_repeats_the_user_asked_for(tmp_path):
+    from reckon_mcp.synthetic import requested_repeats
+    outputs = [run(["post-tool-use"], pl).stdout for pl in requested_repeats().replay(tmp_path / "s.jsonl")]
+    assert all(not o.strip() for o in outputs)
+
+
+def test_hook_trips_on_repeats_beyond_the_request(tmp_path):
+    from reckon_mcp.synthetic import requested_then_thrash
+    outputs = [run(["post-tool-use"], pl).stdout for pl in requested_then_thrash().replay(tmp_path / "s.jsonl")]
+    assert [bool(o.strip()) for o in outputs] == [False] * 5 + [True]
+    assert "3 consecutive failures" in json.loads(outputs[5])["reason"]

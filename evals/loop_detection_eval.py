@@ -1,10 +1,15 @@
-"""Loop-detection eval: five synthetic Claude Code sessions, no network, deterministic.
+"""Loop-detection eval: eight synthetic Claude Code sessions, no network, deterministic.
 
     python evals/loop_detection_eval.py        exits 1 if any assertion fails
 
 Each session is written as a JSONL transcript in the real Claude Code schema
 (see reckon_mcp.synthetic), audited by the ledger, and replayed through the
 PostToolUse hook one payload at a time against a throwaway sqlite state.
+
+Five sessions are the original patterns (two clean, three loops). Three reproduce what live
+dogfooding in a real Claude Code session found: test failures hidden by `| tail` (exit code 0),
+three runs the user explicitly asked for (must NOT count as waste), and the agent carrying on
+past the runs asked for (must still be caught).
 
 Asserted per session:
   - which tool calls are classified as loop waste, and of which kind
@@ -43,6 +48,11 @@ EXPECTED = {
                             waste_usd=3 * C, savings_usd=1 * C),
     "edit_rollback":   dict(waste={"edit_rollback": [1, 3, 4, 5]}, trip=3, hook_trip=None,
                             waste_usd=4 * C, savings_usd=2 * C),
+    "piped_test_loop": dict(waste={"bash_retry": [0, 1, 2]}, trip=2, hook_trip=2,
+                            waste_usd=3 * C, savings_usd=0.0),
+    "requested_repeats": dict(waste={}, trip=None, hook_trip=None, waste_usd=0.0, savings_usd=0.0),
+    "requested_then_thrash": dict(waste={"bash_retry": [3, 4, 5]}, trip=5, hook_trip=5,
+                                  waste_usd=3 * C, savings_usd=0.0),
 }
 
 
@@ -91,9 +101,9 @@ def main() -> int:
             rows.append((name, n_calls, r.total_spend_usd, r.wasted_spend_usd, r.efficiency_ratio,
                          r.first_trip_index, hook_trip, r.avoidable_spend_usd))
 
-    print(f"{'session':<17}{'calls':>6}{'total':>9}{'waste':>9}{'eff':>6}{'trip':>6}{'hook':>6}{'saved':>9}")
+    print(f"{'session':<23}{'calls':>6}{'total':>9}{'waste':>9}{'eff':>6}{'trip':>6}{'hook':>6}{'saved':>9}")
     for n, k, t, w, e, tr, h, sv in rows:
-        print(f"{n:<17}{k:>6}{t:>9.4f}{w:>9.4f}{e:>6.0%}{tr if tr is not None else '-':>6}"
+        print(f"{n:<23}{k:>6}{t:>9.4f}{w:>9.4f}{e:>6.0%}{tr if tr is not None else '-':>6}"
               f"{h if h is not None else '-':>6}{sv:>9.4f}")
     print(f"\nper-call cost ${C:.5f} (claude-opus-5-5, built-in prices)")
     if failures:

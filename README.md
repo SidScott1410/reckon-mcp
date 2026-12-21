@@ -4,7 +4,7 @@
 
 ![Reckon MCP Demo](assets/demo.gif)
 
-<sub>Replay of the circuit breaker in the dogfood sandbox: real failing tests, real hook, real audit; the agent's turns are scripted at a fixed $0.07 each. Re-record with `vhs demo/demo.tape` (see [demo/README.md](demo/README.md)).</sub>
+<sub>Replay in the dogfood sandbox: three failing runs trip the breaker, the audit names the loop, the fix lands and the tests pass. Tests, edits, hook and audit are real; the agent's turns are scripted at a fixed $0.07 each. Re-record with `vhs demo/demo.tape` (see [demo/README.md](demo/README.md)).</sub>
 
 Claude Code can see your files, your tests and your git history, but not what it is spending. reckon-mcp prices every turn from the session transcript and splits the spend into useful work and loop waste. When a session thrashes, it trips a circuit breaker and tells the model to stop and audit itself.
 
@@ -119,11 +119,13 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 
 | loop | rule | breaker fires at |
 |---|---|---|
-| `bash_retry` | 3+ consecutive failing `Bash` calls with similar signatures (same command head after stripping `cd …&&`, same first error line, or ≥70% similar). Other tools between them do not break the streak; a passing `Bash` does | the 3rd failure |
+| `bash_retry` | 3+ consecutive failing `Bash` calls with similar signatures (same command head after stripping `cd …&&`, same first error line, or ≥70% similar). Other tools between them do not break the streak; a passing `Bash` does. Repeats the user asked for are excused (below) | the 3rd failure |
 | `repeated_read` | the same file slice (`file_path`, `offset`, `limit`) read 3+ times with no write to that file in between. Every read after the first is waste | the 3rd read |
 | `edit_rollback` | an `Edit` undone within 6 calls by the reverse `Edit`, a `Write` restoring `originalFile`, or `git checkout/restore` of the file | the undoing call |
 
 `verified_useful_spend_usd` is the subset of useful spend with positive evidence: a passing test run, an edit or write that was not rolled back, an error that was later resolved. `avoidable_spend_usd` is the loop waste spent after the first breaker point: what stopping there would have saved.
+
+**Repeats you asked for are not loops.** Identical failing runs are exactly what a thrashing loop looks like, and an agent can always say it is "checking for flakiness". So only *your* prompt excuses a repeat. If the latest user prompt asks for repetition ("run `pytest -q` 5 times", "twice", "3x", or "is it flaky?", which allows 3), that many runs of the named command are labelled `requested_repeat`. If no command is backticked, any Bash command counts. Those runs are useful spend and don't feed the breaker. Runs past the number asked for go through loop detection as usual, and a new prompt replaces the allowance. Live dogfooding found this: Claude was asked for exactly three runs, and the breaker called them waste.
 
 This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
 
@@ -162,15 +164,18 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs five synthetic sessions written in the real transcript schema: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+The eval has no network access and is deterministic. It runs eight synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). CI runs the tests, the eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
-session           calls    total    waste   eff  trip  hook    saved
-clean_feature         5   0.4202   0.0000  100%     -     -   0.0000
-clean_recovered       4   0.3502   0.0000  100%     -     -   0.0000
-bash_retry_loop      10   0.7704   0.3502   55%     5     5   0.1401
-repeated_reads       10   0.7704   0.2101   73%     3     -   0.0700
-edit_rollback         8   0.6304   0.2802   56%     3     -   0.1401
+session                 calls    total    waste   eff  trip  hook    saved
+clean_feature               5   0.4202   0.0000  100%     -     -   0.0000
+clean_recovered             4   0.3502   0.0000  100%     -     -   0.0000
+bash_retry_loop            10   0.7704   0.3502   55%     5     5   0.1401
+repeated_reads             10   0.7704   0.2101   73%     3     -   0.0700
+edit_rollback               8   0.6304   0.2802   56%     3     -   0.1401
+piped_test_loop             3   0.2802   0.2101   25%     2     2   0.0000
+requested_repeats           3   0.2802   0.0000  100%     -     -   0.0000
+requested_then_thrash       6   0.4903   0.2101   57%     5     5   0.0000
 ```
 
 `trip` is where the ledger's breaker fires; `hook` is where the live hook fired when the session was replayed through it with the transcript growing call by call. The hook only watches failures and loop spend. Read loops and rollbacks are caught by `audit_agent_trajectory`, not by the hook. Because the sessions are synthetic, this eval shows the detector does what it claims on known patterns. It says nothing about how often real sessions loop.

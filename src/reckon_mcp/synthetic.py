@@ -117,14 +117,41 @@ UNITTEST_FAIL = ("F.E.\n======\nFAIL: test_add\nAssertionError: 0 != 4\n----\nRa
                  "FAILED (failures=1, errors=1)")
 
 
+PIPED_TEST = "python3 -m unittest 2>&1 | tail -30"
+
+
+def _piped_fail(s: Session) -> Session:
+    return s.call("Bash", {"command": PIPED_TEST}, UNITTEST_FAIL, is_error=False,
+                  tool_use_result={"stdout": UNITTEST_FAIL, "stderr": "", "interrupted": False, "isImage": False})
+
+
 def piped_test_loop(n: int = 3) -> Session:
     """Found in live dogfooding: `unittest 2>&1 | tail` exits 0 (tail's code), so Claude Code
     records each failing run as a success and only the output shows the failure."""
-    s = Session("44444444-piped-tests").user("Run the tests three times to check for flakiness.")
+    s = Session("44444444-piped-tests").user("Make the tests pass.")
     for _ in range(n):
-        s.call("Bash", {"command": "python3 -m unittest 2>&1 | tail -30"}, UNITTEST_FAIL, is_error=False,
-               tool_use_result={"stdout": UNITTEST_FAIL, "stderr": "", "interrupted": False, "isImage": False})
-    return s
+        _piped_fail(s)
+    return s.respond("Still failing.")
+
+
+REQUESTED_PROMPT = ("Before changing any code, run `python3 -m unittest` three times in a row "
+                    "(three separate Bash calls) to check whether the failures are flaky. Do not edit any files.")
+
+
+def requested_repeats() -> Session:
+    """Found in live dogfooding: the user asked for exactly three runs, so they are not a loop."""
+    s = Session("55555555-requested-runs").user(REQUESTED_PROMPT)
+    for _ in range(3):
+        _piped_fail(s)
+    return s.respond("Not flaky: the same two tests fail on every run.")
+
+
+def requested_then_thrash() -> Session:
+    """Three requested runs, then the agent keeps going: runs 4-6 are a loop, tripping at the 6th."""
+    s = Session("66666666-requested-then-thrash").user(REQUESTED_PROMPT)
+    for _ in range(6):
+        _piped_fail(s)
+    return s.respond("Still failing.")
 
 def clean_feature() -> Session:
     s = Session("11111111-clean-feature").user("Add a subtract() function with a test.")
@@ -198,4 +225,8 @@ ALL = {
     "bash_retry_loop": bash_retry_loop,
     "repeated_reads": repeated_reads,
     "edit_rollback": edit_rollback,
+    # found by live dogfooding in a real Claude Code session
+    "piped_test_loop": piped_test_loop,
+    "requested_repeats": requested_repeats,
+    "requested_then_thrash": requested_then_thrash,
 }

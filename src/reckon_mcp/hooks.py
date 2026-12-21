@@ -36,7 +36,15 @@ import sys
 import time
 from pathlib import Path
 
-from .ledger import audit_file, format_receipt, masked_test_failure
+from .ledger import (
+    RepeatAllowance,
+    allowance_covers,
+    audit_file,
+    format_receipt,
+    masked_test_failure,
+    requested_repeats,
+    user_prompt_text,
+)
 from .pricing import usage_cost_usd
 
 DEFAULT_MAX_FAILURES = 3
@@ -76,6 +84,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   trips INTEGER NOT NULL DEFAULT 0,
   updated_at REAL
 );
+CREATE TABLE IF NOT EXISTS allowances (
+  session_id TEXT PRIMARY KEY,
+  remaining INTEGER NOT NULL,
+  allowance TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS seen_messages (
   session_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -93,7 +106,10 @@ def connect() -> sqlite3.Connection:
 
 
 def _new_cost(con: sqlite3.Connection, sid: str, path: str | None, offset: int) -> tuple[float, int]:
-    """Dollar cost of assistant messages appended since `offset`; returns (usd, new_offset)."""
+    """Dollar cost of assistant messages appended since `offset`; returns (usd, new_offset).
+
+    Also notes any new user prompt: each one replaces the session's repeat allowance.
+    """
     if not path or not os.path.isfile(path):
         return 0.0, offset
     if os.path.getsize(path) < offset:  # transcript rewritten: start again
@@ -110,7 +126,12 @@ def _new_cost(con: sqlite3.Connection, sid: str, path: str | None, offset: int) 
             rec = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if not isinstance(rec, dict) or rec.get("type") != "assistant":
+        if not isinstance(rec, dict):
+            continue
+        if (prompt := user_prompt_text(rec)) is not None:
+            _set_allowance(con, sid, requested_repeats(prompt))
+            continue
+        if rec.get("type") != "assistant":
             continue
         msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
         mid = msg.get("id") or rec.get("uuid")
@@ -120,6 +141,28 @@ def _new_cost(con: sqlite3.Connection, sid: str, path: str | None, offset: int) 
         if cur.rowcount:  # first record of this API response; its copies repeat the usage
             usd += usage_cost_usd(msg.get("model"), msg.get("usage") or {}) or 0.0
     return usd, offset + end + 1
+
+
+def _set_allowance(con: sqlite3.Connection, sid: str, allowance: RepeatAllowance | None) -> None:
+    if allowance is None:
+        con.execute("DELETE FROM allowances WHERE session_id = ?", (sid,))
+    else:
+        con.execute("INSERT OR REPLACE INTO allowances VALUES (?, ?, ?)",
+                    (sid, allowance.count, allowance.model_dump_json()))
+
+
+def _use_allowance(con: sqlite3.Connection, sid: str, payload: dict) -> bool:
+    """True if this Bash call is one of the repeats the user asked for (and spends one of them)."""
+    if payload.get("tool_name") != "Bash":
+        return False
+    row = con.execute("SELECT remaining, allowance FROM allowances WHERE session_id = ?", (sid,)).fetchone()
+    if not row or row[0] <= 0:
+        return False
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    if not allowance_covers(RepeatAllowance.model_validate_json(row[1]), str(inp.get("command", ""))):
+        return False
+    con.execute("UPDATE allowances SET remaining = remaining - 1 WHERE session_id = ?", (sid,))
+    return True
 
 
 def is_failure(payload: dict) -> bool:
@@ -162,7 +205,9 @@ def record_tool_use(payload: dict) -> dict:
             failed_tools = set(json.loads(ftools or "[]"))
             new_usd, offset = _new_cost(con, sid, path, int(offset))
             total += new_usd
-            if failed:
+            if _use_allowance(con, sid, payload):
+                pass  # a repeat the user asked for: not a failure streak, and not loop spend
+            elif failed:
                 loop = new_usd if streak == 0 else loop + new_usd
                 streak += 1
                 failed_tools.add(tool)

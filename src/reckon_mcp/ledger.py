@@ -134,11 +134,25 @@ class Turn(BaseModel):
     tool_ids: list[str] = Field(default_factory=list)
 
 
+class RepeatAllowance(BaseModel):
+    """Repeats the user explicitly asked for in a prompt ("run `x` three times", "check if it's flaky")."""
+    count: int
+    commands: list[str] = Field(default_factory=list)  # backticked commands in the prompt; empty = any Bash
+    phrase: str = ""
+
+
+class Prompt(BaseModel):
+    before_call: int  # index of the first tool call issued after this prompt
+    text: str
+    allowance: RepeatAllowance | None = None
+
+
 class Trajectory(BaseModel):
     path: str | None = None
     session_id: str | None = None
     turns: list[Turn] = Field(default_factory=list)
     calls: list[ToolCall] = Field(default_factory=list)
+    prompts: list[Prompt] = Field(default_factory=list)
     skipped_lines: int = 0
     claude_code_reported_cost_usd: float | None = None  # from a `cost-state` record, when Claude Code wrote one
 
@@ -238,6 +252,9 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                     )
                     order.append(b["id"])
                     turn.tool_ids.append(b["id"])
+        elif typ == "user" and (text := user_prompt_text(rec)) is not None:
+            traj.prompts.append(Prompt(before_call=len(order), text=_clip(text, 2000),
+                                       allowance=requested_repeats(text)))
         elif typ == "user":
             tur = rec.get("toolUseResult")
             for b in _blocks(msg):
@@ -333,13 +350,73 @@ def masked_test_failure(command: str, output: str) -> bool:
     return bool(command) and _is_test(command) and bool(_TEST_FAILURE.search(output or ""))
 
 
+# ---------------------------------------------------------------- requested repeats
+#
+# Identical failing runs are what a thrashing loop looks like, and an agent can always claim it is
+# "checking for flakiness". So the only thing that excuses a repeat is the *user's* prompt asking for
+# it, and only up to the number asked for. Repeats beyond that go through loop detection as usual.
+
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "twice": 2, "thrice": 3}
+_REPEAT_COUNT = re.compile(
+    r"\b(?P<n>\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:x|times|runs)\b"
+    r"|\b(?P<w>twice|thrice)\b", re.IGNORECASE)
+_FLAKY = re.compile(r"\bflak(?:y|iness|es|e)\b", re.IGNORECASE)
+FLAKY_DEFAULT_RUNS = LOOP_THRESHOLD  # "is it flaky?" with no number: allow a loop's worth of runs
+MAX_ALLOWANCE = 100
+_NOT_A_PROMPT = ("<task-notification", "<system-reminder", "<command-", "<local-command", "Caveat:",
+                 "This session is being continued", "[Request interrupted")
+_BACKTICKED = re.compile(r"`([^`\n]{2,200})`")
+
+
+def user_prompt_text(rec: dict) -> str | None:
+    """The text of a record the user typed, or None for tool results, meta and injected records."""
+    if rec.get("type") != "user" or rec.get("isMeta") or rec.get("isCompactSummary"):
+        return None
+    msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+    content = msg.get("content")
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, list) and content and all(
+            isinstance(b, dict) and b.get("type") == "text" for b in content):
+        text = "\n".join(str(b.get("text", "")) for b in content)
+    else:
+        return None
+    return None if text.lstrip().startswith(_NOT_A_PROMPT) else text
+
+
+def requested_repeats(prompt: str) -> RepeatAllowance | None:
+    m = _REPEAT_COUNT.search(prompt or "")
+    if m:
+        word = (m.group("n") or m.group("w")).lower()
+        count = int(word) if word.isdigit() else _NUMBER_WORDS[word]
+    elif (f := _FLAKY.search(prompt or "")):
+        m, count = f, FLAKY_DEFAULT_RUNS
+    else:
+        return None
+    if count < 2:
+        return None
+    cmds = [c.strip() for c in _BACKTICKED.findall(prompt) if " " in c.strip() or _is_test(c)]
+    return RepeatAllowance(count=min(count, MAX_ALLOWANCE), commands=cmds, phrase=m.group(0))
+
+
+def allowance_covers(allowance: RepeatAllowance | None, command: str) -> bool:
+    if allowance is None:
+        return False
+    if not allowance.commands:
+        return True
+    sig = bash_signature(command)
+    return any(c in command or bash_signature(c) == sig for c in allowance.commands)
+
+
 # ---------------------------------------------------------------- classification
 
 
 _ADVICE: dict[str, str] = {
     "bash_retry": ("Stop re-running `{sig}`: it failed {n} times in a row the same way. Read the whole error "
-                   "once, write down one hypothesis, test it with a single targeted command (one test, `-x`), "
-                   "and change the approach rather than the same line. If two hypotheses fail, ask the user."),
+                   "once, write down one hypothesis, test it with a single targeted command (one test, stop at "
+                   "the first failure), and change the approach rather than the same line. If two hypotheses "
+                   "fail, ask the user."),
     "repeated_read": ("`{sig}` was read {n} times without being changed. Note what you need from it once, or "
                       "grep for the symbol instead of re-reading the file."),
     "edit_rollback": ("An edit to `{sig}` was undone {n_after} call(s) later. Decide between the two versions "
@@ -378,6 +455,23 @@ def classify(traj: Trajectory) -> list[Loop]:
         elif not c.is_error and c.has_result:
             later_success.add(c.name)
 
+    # 0. repeats the user asked for: neither waste nor part of a retry streak
+    excused: set[int] = set()
+    prompts = sorted(traj.prompts, key=lambda p: p.before_call)
+    for k, p in enumerate(prompts):
+        if p.allowance is None:
+            continue
+        end = prompts[k + 1].before_call if k + 1 < len(prompts) else len(calls)
+        budget = p.allowance.count
+        for c in calls[p.before_call:end]:
+            if budget <= 0:
+                break
+            if c.name == "Bash" and c.has_result and allowance_covers(p.allowance, str(c.input.get("command", ""))):
+                budget -= 1
+                if c.is_error:
+                    excused.add(c.index)
+                    c.label = "requested_repeat"
+
     # 1. bash retry loops
     streak: list[ToolCall] = []
 
@@ -388,7 +482,7 @@ def classify(traj: Trajectory) -> list[Loop]:
         streak.clear()
 
     for c in calls:
-        if c.name != "Bash" or not c.has_result:
+        if c.name != "Bash" or not c.has_result or c.index in excused:
             continue
         if not c.is_error:
             close()

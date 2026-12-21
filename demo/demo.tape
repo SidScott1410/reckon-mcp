@@ -1,4 +1,4 @@
-# reckon-mcp: 15-second circuit-breaker demo.  Render from the repo root:
+# reckon-mcp: ~20-second circuit-breaker demo.  Render from the repo root:
 #   demo/make-sandbox.sh && vhs demo/demo.tape        ->  assets/demo.gif
 # Install vhs: brew install vhs
 Output assets/demo.gif
@@ -7,7 +7,7 @@ Require python3
 Set Shell "bash"
 Set FontSize 15
 Set Width 1200
-Set Height 600
+Set Height 640
 Set Padding 24
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 35ms
@@ -20,4 +20,4 @@ Show
 Type ".venv/bin/python demo/replay.py /tmp/reckon-dogfood"
 Sleep 400ms
 Enter
-Sleep 15s
+Sleep 18s

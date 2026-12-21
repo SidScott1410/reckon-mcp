@@ -26,7 +26,7 @@ Three properties make it useful rather than decorative:
 
 ## What reckon-mcp tests, and what it does not
 
-The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its eval is synthetic and says so: five scripted sessions with known loops, asserting the exact call where the breaker fires and the loop spend it would have prevented. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session, a sanity check rather than a validation.
+The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its eval is synthetic and says so: eight scripted sessions with known loops, asserting the exact call where the breaker fires and the loop spend it would have prevented. Three of them reproduce failures found by running it in a real Claude Code session, including a false positive: three runs the user explicitly asked for, which the breaker had called waste. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session, a sanity check rather than a validation.
 
 Open questions, in priority order:
 

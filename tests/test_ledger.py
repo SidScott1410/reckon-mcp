@@ -131,3 +131,62 @@ def test_ledger_counts_piped_test_failures_as_a_bash_retry_loop(tmp_path):
     r = audit_file(path)
     assert [c.is_error for c in r.calls] == [True, True, True]
     assert [lp.kind for lp in r.loops] == ["bash_retry"] and r.loops[0].trip_index == 2
+
+
+def test_user_requested_repeats_are_not_waste(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import requested_repeats
+    r = audit_file(requested_repeats().write(tmp_path / "s.jsonl"))
+    assert r.loops == [] and r.wasted_spend_usd == 0
+    assert [c.label for c in r.calls] == ["requested_repeat"] * 3
+
+
+def test_repeats_beyond_the_request_are_still_a_loop(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import requested_then_thrash
+    r = audit_file(requested_then_thrash().write(tmp_path / "s.jsonl"))
+    assert [c.label for c in r.calls[:3]] == ["requested_repeat"] * 3
+    assert [lp.kind for lp in r.loops] == ["bash_retry"]
+    assert r.loops[0].call_indices == [3, 4, 5] and r.loops[0].trip_index == 5
+
+
+def test_a_new_prompt_replaces_the_allowance(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import REQUESTED_PROMPT, Session, _piped_fail
+    s = Session("77777777-new-prompt").user(REQUESTED_PROMPT)
+    _piped_fail(s)
+    s.user("Forget that. Make the tests pass.")
+    for _ in range(3):
+        _piped_fail(s)
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert r.calls[0].label == "requested_repeat"
+    assert [lp.call_indices for lp in r.loops] == [[1, 2, 3]]
+
+
+@pytest.mark.parametrize("prompt,count,commands", [
+    ("run `pytest -q` 5 times", 5, ["pytest -q"]),
+    ("Run the build twice please", 2, []),
+    ("is test_login flaky? check it", 3, []),
+    ("re-run it 3x", 3, []),
+    ("Make the tests pass", None, None),
+    ("run it once", None, None),
+    ("fix the 2 failing tests", None, None),
+])
+def test_requested_repeats_parsing(prompt, count, commands):
+    from reckon_mcp.ledger import requested_repeats
+    a = requested_repeats(prompt)
+    assert (a.count if a else None) == count
+    if a:
+        assert a.commands == commands
+
+
+@pytest.mark.parametrize("rec,expected", [
+    ({"type": "user", "message": {"content": "run it 3 times"}}, "run it 3 times"),
+    ({"type": "user", "isMeta": True, "message": {"content": "meta"}}, None),
+    ({"type": "user", "message": {"content": "<task-notification>x</task-notification>"}}, None),
+    ({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}, None),
+    ({"type": "user", "message": {"content": [{"type": "text", "text": "hi"}]}}, "hi"),
+])
+def test_user_prompt_text(rec, expected):
+    from reckon_mcp.ledger import user_prompt_text
+    assert user_prompt_text(rec) == expected
