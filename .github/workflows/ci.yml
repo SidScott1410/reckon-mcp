@@ -47,4 +47,4 @@ jobs:
         run: |
           out=$(echo '{"session_id":"ci"}' | RECKON_STATE_DIR=$RUNNER_TEMP reckon-hook stop)
           echo "$out"
-          echo "$out" | grep -Eq '^Reckon Summary: \$[0-9]+\.[0-9]{2} total \| \$[0-9]+\.[0-9]{2} useful work \([0-9]+% efficiency\) \| \$[0-9]+\.[0-9]{2} loop waste$'
+          echo "$out" | grep -Eq '^Reckon Summary: \$[0-9]+\.[0-9]{2,3} total \| \$[0-9]+\.[0-9]{2,3} useful work \([0-9]+% efficiency\) \| \$[0-9]+\.[0-9]{2,3} loop waste$'

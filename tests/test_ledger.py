@@ -260,3 +260,41 @@ def test_ledger_agrees_progress_is_not_a_loop(tmp_path):
     for name in ("test_a", "test_b", "test_c"):
         s.call("Bash", {"command": "pytest -q"}, f"FAILED tests/t.py::{name} - assert 1 == 2", is_error=True)
     assert audit_file(s.write(tmp_path / "s.jsonl")).loops == []
+
+
+def test_ledger_sees_the_loop_through_diagnostic_commands(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("17171717-ledger-thrash").user("Run pytest and fix calculator.py.")
+    for _ in range(3):
+        s.call("Bash", {"command": "pytest -q"}, "FAILED test_calculator.py::test_add - assert 0 == 4", is_error=True)
+        s.call("Bash", {"command": "cat calculator.py"}, "def add(a, b): ...", is_error=False)
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert [lp.call_indices for lp in r.loops] == [[0, 2, 4]]
+
+
+def test_small_sessions_get_a_third_decimal_so_waste_is_not_hidden():
+    from reckon_mcp.ledger import format_receipt
+    assert format_receipt(0.0126, 0.0108, 0.0018) == \
+        "Reckon Summary: $0.013 total | $0.011 useful work (86% efficiency) | $0.002 loop waste"
+    assert format_receipt(0.0, 0.0, 0.0).startswith("Reckon Summary: $0.00 total")
+
+
+@pytest.mark.parametrize("out", ["(eval):1: command not found: python",
+                                 "/usr/bin/python3: No module named pytest"])
+def test_a_test_run_that_never_started_is_not_a_pass(out):
+    from reckon_mcp.ledger import masked_test_failure
+    assert masked_test_failure("python -m pytest -q 2>&1 | tail -60", out)
+    assert not masked_test_failure("cat notes.txt", out)
+
+
+def test_loop_is_named_after_the_test_run_not_a_bundled_cat(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("18181818-loop-name").user("Run pytest and fix calculator.py.")
+    fail = "FAILED tests/t.py::test_add - assert 0 == 4\n1 failed in 0.01s"
+    s.call("Bash", {"command": "cat tests/t.py; python3 -m pytest -q 2>&1 | tail"}, fail)
+    s.call("Bash", {"command": "python3 -m pytest -q 2>&1 | tail -5; git status"}, fail)
+    s.call("Bash", {"command": "cat calculator.py; python3 -m pytest -q"}, fail, is_error=True)
+    (lp,) = audit_file(s.write(tmp_path / "s.jsonl")).loops
+    assert lp.signature == "python3 -m pytest"

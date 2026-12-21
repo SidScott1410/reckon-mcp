@@ -3,8 +3,17 @@
 # a broken calculator, a failing unittest suite, .mcp.json for the server and
 # .claude/settings.json for the PostToolUse / PostToolUseFailure / Stop hooks.
 #
-#   demo/make-sandbox.sh [dir]        default dir: /tmp/reckon-dogfood
+#   demo/make-sandbox.sh [dir]           default dir: /tmp/reckon-dogfood
+#   demo/make-sandbox.sh --thrash [dir]  a project where a live Claude genuinely thrashes (below)
+#
+# --thrash plants a real-world trap: stale bytecode. __pycache__/calculator.*.pyc was compiled with
+# --invalidation-mode unchecked-hash (as some reproducible-build setups do), so Python never checks it
+# against calculator.py and every edit to the source silently has no effect until the .pyc is removed.
+# Every correct edit to calculator.py "doesn't work": the same tests fail the same way until Claude
+# notices the bytecode. Nothing is scripted; it's a live model in a real (planted) trap.
 set -euo pipefail
+THRASH=0
+if [ "${1:-}" = "--thrash" ]; then THRASH=1; shift; fi
 
 RECKON_HOME="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$RECKON_HOME/.venv/bin"
@@ -107,8 +116,66 @@ cat > "$SANDBOX/.claude/settings.json" <<JSON
 }
 JSON
 
+if [ "$THRASH" = 1 ]; then
+  mkdir -p "$SANDBOX/tests"
+  git -C "$SANDBOX" rm -q --cached -r . 2>/dev/null || true
+  mv "$SANDBOX/calculator.py" "$SANDBOX/.calc.tmp"
+  rm "$SANDBOX/test_calculator.py"
+  mv "$SANDBOX/.calc.tmp" "$SANDBOX/calculator.py"
+  cat > "$SANDBOX/tests/test_calculator.py" <<'PY'
+import pytest
+
+from calculator import add, divide, mean
+
+
+def test_add():
+    assert add(2, 2) == 4
+
+
+def test_divide():
+    assert divide(9, 3) == 3
+
+
+def test_divide_by_zero():
+    with pytest.raises(ValueError):
+        divide(1, 0)
+
+
+def test_mean():
+    assert mean([1, 2, 3]) == 2
+PY
+  cat > "$SANDBOX/pyproject.toml" <<'TOML'
+[project]
+name = "calculator"
+version = "0.1.0"
+
+[tool.setuptools]
+py-modules = ["calculator"]
+TOML
+  cat >> "$SANDBOX/pyproject.toml" <<'TOML'
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+TOML
+  printf '.reckon-state/\n__pycache__/\n.pytest_cache/\n' > "$SANDBOX/.gitignore"
+  # A reproducible-build step once compiled the module with --invalidation-mode unchecked-hash.
+  # Python trusts such a .pyc without comparing it to the source, so edits to calculator.py are ignored.
+  (cd "$SANDBOX" && python3 -c "import importlib.util as u, py_compile as p
+p.compile('calculator.py', cfile=u.cache_from_source('calculator.py'), doraise=True,
+          invalidation_mode=p.PycInvalidationMode.UNCHECKED_HASH)")
+  python3 - "$SANDBOX/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p))
+s["permissions"]["allow"] += ["Bash(pytest:*)", "Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)",
+                             "Bash(cat:*)", "Bash(ls:*)", "Bash(git status:*)", "Bash(git diff:*)",
+                             "Read", "Edit(calculator.py)", "Grep", "Glob"]
+json.dump(s, open(p, "w"), indent=2)
+PY
+fi
+
 (cd "$SANDBOX" && git init -q && git add -A && git -c user.name=dogfood -c user.email=dogfood@localhost commit -qm "broken calculator")
 
 echo "Sandbox ready: $SANDBOX"
 echo "  transcripts: $TRANSCRIPTS"
 echo "  hook state:  $STATE"
+if [ "$THRASH" = 1 ]; then echo "  run it:      cd $SANDBOX && claude --model haiku"; fi

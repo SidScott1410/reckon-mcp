@@ -119,7 +119,7 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 
 | loop | rule | breaker fires at |
 |---|---|---|
-| `bash_retry` | the same `Bash` failure 3+ times: the same error line (for test runs, the same set of failing tests), whatever the command, or the same command when there is no error text. A *different* error is progress and starts over. Inline scripts (`python3 - <<EOF`) match only if their text is identical. Other tools between the failures don't break the streak; a passing `Bash` or a gap of more than 8 calls does. Repeats the user asked for are excused (below) | the 3rd failure |
+| `bash_retry` | the same `Bash` failure 3+ times: the same error line (for test runs, the same set of failing tests), whatever the command, or the same command when there is no error text. A *different* error is progress and starts over. Inline scripts (`python3 - <<EOF`) match only if their text is identical. Calls in between that don't fix it, such as edits or a diagnostic `cat` or `grep`, don't break the streak. It ends when the failing command (or any test run) passes, or after more than 8 calls without the failure. Repeats the user asked for are excused (below) | the 3rd failure |
 | `repeated_read` | the same file slice (`file_path`, `offset`, `limit`) read 3+ times with no write to that file in between. Every read after the first is waste | the 3rd read |
 | `edit_rollback` | an `Edit` undone within 6 calls by the reverse `Edit`, a `Write` restoring `originalFile`, or `git checkout/restore` of the file | the undoing call |
 

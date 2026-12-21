@@ -53,3 +53,28 @@ claude -p "…same prompt…" --allowedTools "Bash(python3 -m unittest:*)" "Bash
 ```
 
 If nothing appears, run `claude --debug` to see hook execution. You can also set `RECKON_DEBUG=1` in front of the hook commands in `.claude/settings.json`, which prints any swallowed exception to stderr.
+
+
+## Live: a real model thrashing
+
+`demo/replay.py` is scripted. To see the breaker fire on a live model, there's a sandbox with a real trap in it:
+
+```bash
+demo/make-sandbox.sh --thrash
+cd /tmp/reckon-dogfood && claude --model haiku
+```
+
+Then ask: *Run pytest and fix calculator.py without changing the test.*
+
+**The trap.** `__pycache__/calculator.*.pyc` was compiled with `--invalidation-mode unchecked-hash`, as some reproducible-build setups do. Python trusts that file without checking it against the source, so every correct edit to `calculator.py` silently has no effect. The same tests keep failing until the agent finds the bytecode. It's planted, and this README says so, but the model's behaviour isn't scripted.
+
+**What happened in testing** (headless `claude -p`, same prompt):
+
+| model | what it did | reckon |
+|---|---|---|
+| Opus | after one surprising re-run, checked `calculator.__file__`, found the `.pyc`, fixed it. 8 turns, $0.28 | silent (no loop to flag) |
+| Haiku | fixed `add`, re-ran: same failure; re-ran again: same failure. Breaker fired, it called `audit_agent_trajectory`, inspected `__pycache__`, deleted it, tests green. 12 turns, ~$0.01 | breaker at the 3rd identical failure |
+
+Opus not thrashing is a fair result too: reckon only speaks when there's a loop. Use Haiku to see the breaker fire. Results vary from run to run.
+
+To record it: open `claude` in the sandbox once and accept the folder-trust prompt yourself, then `vhs demo/live.tape` (→ `assets/live.gif`).

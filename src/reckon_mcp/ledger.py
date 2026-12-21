@@ -190,9 +190,12 @@ class LedgerReport(BaseModel):
 
 
 def format_receipt(total: float, useful: float, waste: float) -> str:
+    """Cents, except for sessions under $0.10 (Haiku, short runs), where cents would round real waste
+    to "$0.00" next to an efficiency below 100%. Those get a third decimal."""
     eff = (useful / total * 100) if total > 0 else 100.0
-    return (f"Reckon Summary: ${total:.2f} total | ${useful:.2f} useful work "
-            f"({eff:.0f}% efficiency) | ${waste:.2f} loop waste")
+    d = 3 if 0 < total < 0.10 else 2
+    return (f"Reckon Summary: ${total:.{d}f} total | ${useful:.{d}f} useful work "
+            f"({eff:.0f}% efficiency) | ${waste:.{d}f} loop waste")
 
 
 # ---------------------------------------------------------------- parsing
@@ -407,6 +410,18 @@ def same_failure(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
     return ga == gb
 
 
+def resolves(failure: tuple[str, str, str] | None, tool: str, inp: dict) -> bool:
+    """Does this *successful* call end a failure streak? Only if it is the failing thing now working:
+    the same command (or any test run) passing for Bash, or the same tool succeeding for other tools.
+    A diagnostic `cat` or `grep` between failing test runs is not a fix, so it does not end the loop."""
+    if failure is None or tool != failure[0]:
+        return False
+    if tool == "Bash":
+        cmd = str(inp.get("command", ""))
+        return failure_target(tool, inp) == failure[1] or _is_test(cmd)
+    return True
+
+
 def _failure(c: ToolCall) -> tuple[str, str, str]:
     return (c.name, failure_target(c.name, c.input), c.error_sig)
 
@@ -419,9 +434,17 @@ def _is_test(cmd: str) -> bool:
     return bool(_TEST_CMD.search(cmd))
 
 
+_TEST_DID_NOT_RUN = re.compile(r"command not found|No module named (?:pytest|unittest)|No such file or directory"
+                               r"|ERROR: file or directory not found|no tests ran")
+
+
 def masked_test_failure(command: str, output: str) -> bool:
-    """A test command whose output reports failures, whatever its exit code said."""
-    return bool(command) and _is_test(command) and bool(_TEST_FAILURE.search(output or ""))
+    """A test command whose output reports failures, or shows the tests never ran (`python` not found,
+    pytest not installed), whatever its exit code said: `cmd | tail` exits 0 either way."""
+    if not command or not _is_test(command):
+        return False
+    out = output or ""
+    return bool(_TEST_FAILURE.search(out) or _TEST_DID_NOT_RUN.search(out))
 
 
 # ---------------------------------------------------------------- requested repeats
@@ -551,7 +574,10 @@ def classify(traj: Trajectory) -> list[Loop]:
 
     def close() -> None:
         if len(streak) >= LOOP_THRESHOLD:
-            add_loop("bash_retry", bash_signature(str(streak[0].input.get("command", ""))),
+            cmds = [str(c.input.get("command", "")) for c in streak]
+            # name the loop by what keeps failing: the test run, if one is in the streak
+            lead = next((part for cmd in cmds for part in re.split(r"&&|;|\|\|", cmd) if _is_test(part)), cmds[0])
+            add_loop("bash_retry", bash_signature(lead),
                      [c.index for c in streak], streak[LOOP_THRESHOLD - 1].index)
         streak.clear()
 
@@ -559,7 +585,8 @@ def classify(traj: Trajectory) -> list[Loop]:
         if c.name != "Bash" or not c.has_result or c.index in excused:
             continue
         if not c.is_error:
-            close()
+            if streak and resolves(_failure(streak[-1]), c.name, c.input):
+                close()
         elif streak and (not _similar(streak[-1], c) or c.index - streak[-1].index - 1 > LOOP_MAX_GAP):
             close()
             streak.append(c)

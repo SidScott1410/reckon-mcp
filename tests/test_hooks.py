@@ -223,3 +223,26 @@ def test_identical_inline_script_failing_identically_is_a_loop(tmp_path):
         _bash(s, "python3 - <<'EOF'\nimport json\njson.load(open('c.json'))\nEOF",
               "json.decoder.JSONDecodeError: line 3")
     assert _hook_fires(s, tmp_path) == [2]
+
+
+def test_diagnostic_commands_between_failing_runs_do_not_hide_the_loop(tmp_path):
+    """Real thrash mixes in cat/grep between test runs; those succeed but fix nothing."""
+    from reckon_mcp.synthetic import Session
+    s = Session("15151515-thrash-with-cat").user("Run pytest and fix calculator.py without changing the test.")
+    fail = "FAILED test_calculator.py::test_add - assert 0 == 4\n1 failed, 3 passed in 0.02s"
+    for i in range(3):
+        _bash(s, "pytest -q", fail)
+        _bash(s, "cat calculator.py", "def add(a, b):\n    return a + b\n", err=False)
+        s.call("Edit", {"file_path": "/w/calculator.py", "old_string": f"v{i}", "new_string": f"v{i + 1}"}, "Updated.")
+    assert _hook_fires(s, tmp_path) == [6]
+
+
+def test_a_passing_test_run_ends_the_streak(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("16161616-fixed").user("Fix it.")
+    fail = "FAILED test_calculator.py::test_add - assert 0 == 4"
+    _bash(s, "pytest -q", fail)
+    _bash(s, "pytest -q", fail)
+    _bash(s, "pytest -q test_calculator.py::test_div", "1 passed in 0.01s", err=False)
+    _bash(s, "pytest -q", fail)
+    assert _hook_fires(s, tmp_path) == []

@@ -14,9 +14,10 @@ call, so the cost stays constant as the session grows.
 The breaker watches for the same failure repeating (ledger.same_failure): the
 same tool with the same error line (the same failing tests, for test runs), or
 the same target when there is no error text. A different error is progress and
-starts a new streak. Successes of other tools in between do not end a streak
-(Edit, fail, Edit, fail is the thrash pattern); a success of a tool in the
-streak does, and so do more than 8 calls without the failure recurring.
+starts a new streak. Calls in between that don't fix it (edits, a diagnostic
+`cat`) do not end a streak: Edit, fail, cat, Edit, fail is the thrash pattern.
+It ends when the failing thing works (the same command, or any test run,
+passes) or after more than 8 calls without the failure recurring.
 Repeats the user's prompt asked for ("run it 3 times") are excused.
 
 It trips when either holds:
@@ -52,6 +53,7 @@ from .ledger import (
     format_receipt,
     masked_test_failure,
     requested_repeats,
+    resolves,
     same_failure,
     user_prompt_text,
 )
@@ -254,7 +256,7 @@ def record_tool_use(payload: dict) -> dict:
                     streak, loop, failed_tools = 1, new_usd, set()
                 failed_tools.add(tool)
                 last_failure, last_call = this, n_calls
-            elif tool in failed_tools:
+            elif streak and resolves(tuple(last_failure) if last_failure else None, tool, inp):
                 streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
             elif streak:
                 loop += new_usd
