@@ -101,7 +101,7 @@ def main() -> int:
             msg = data.get("hookSpecificOutput", {}).get("additionalContext") or data.get("reason", "")
             say(f"  {RED}{summary}{RST}")
             say(f"  {YEL}{BOLD}⚠ reckon-hook:{RST} {YEL}{data.get('systemMessage', '')}{RST}", 0.4)
-            say(f"  {YEL}{wrap('→ to Claude: ' + textwrap.shorten(msg, 190, placeholder=' …'))}{RST}", 1.6)
+            say(f"  {YEL}{wrap('→ to Claude: ' + textwrap.shorten(msg, 170, placeholder=' …'))}{RST}", 1.6)
         else:
             say(f"  {RED}{summary}{RST}  {DIM}· reckon-hook: ok{RST}", 0.5)
 

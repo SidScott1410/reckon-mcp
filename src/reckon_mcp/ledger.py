@@ -41,12 +41,12 @@ run, an edit or write that was not rolled back, an error that was resolved.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Literal
 
@@ -55,6 +55,7 @@ from pydantic import BaseModel, Field
 from .pricing import lookup, usage_cost_usd
 
 LOOP_THRESHOLD = 3
+LOOP_MAX_GAP = 8  # most calls allowed between two repeats of one failure; further apart is not one loop
 ROLLBACK_WINDOW = 6  # calls within which an undo counts as an immediate rollback
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _TEST_CMD = re.compile(
@@ -100,6 +101,8 @@ class ToolCall(BaseModel):
     has_result: bool = False
     output: str = ""
     result_meta: dict = Field(default_factory=dict)
+    content_hash: str | None = None  # Read only: fingerprint of what the read returned
+    error_sig: str = ""  # failures only: the line that identifies the failure (see error_signature)
     cost_usd: float = 0.0
     category: Category = "useful"
     label: str = "ok"
@@ -221,6 +224,23 @@ def _result_text(content) -> str:
     return ""
 
 
+def _read_fingerprint(tur, text: str) -> str | None:
+    """Hash of what a Read returned: image bytes or file text from toolUseResult, else the result text."""
+    f = tur.get("file") if isinstance(tur, dict) and isinstance(tur.get("file"), dict) else {}
+    body = f.get("base64") or f.get("content")
+    if not isinstance(body, str) or not body:
+        body = text
+    return hashlib.sha1(body.encode("utf-8", "replace")).hexdigest() if body else None
+
+
+def _without_payload(tur: dict) -> dict:
+    """Drop inline file bodies (base64 images can be hundreds of KB) once they have been fingerprinted."""
+    f = tur.get("file")
+    if isinstance(f, dict) and ("base64" in f or "content" in f):
+        return {**tur, "file": {k: v for k, v in f.items() if k not in ("base64", "content")}}
+    return tur
+
+
 def parse_records(records: Iterable[dict], path: str | None = None) -> Trajectory:
     traj = Trajectory(path=path)
     turns: dict[str, Turn] = {}
@@ -269,8 +289,12 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 if not c.is_error and c.name == "Bash":
                     c.is_error = masked_test_failure(str(c.input.get("command", "")), text)
                 c.output = _clip(text, 2000)
+                if c.is_error:
+                    c.error_sig = error_signature(text)  # from the full text: summaries come last
+                if c.name == "Read" and not c.is_error:
+                    c.content_hash = _read_fingerprint(tur, text)
                 if isinstance(tur, dict):
-                    c.result_meta = tur
+                    c.result_meta = _without_payload(tur)
         elif typ == "cost-state" and isinstance(rec.get("totalCostUSD"), int | float):
             traj.claude_code_reported_cost_usd = float(rec["totalCostUSD"])
         elif typ is None:
@@ -323,22 +347,72 @@ def bash_signature(cmd: str) -> str:
     return re.sub(r"\b\d+\b", "N", " ".join(words[:3]))
 
 
+# Lines that identify a failure, most specific first. For test runs it is the set of failing tests,
+# so a run that fails a *different* test is progress, not a repeat.
+_FAILING_TESTS = (
+    re.compile(r"^(?:FAILED|ERROR) (\S+)"),          # pytest short summary
+    re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]*\))"),  # unittest
+    re.compile(r"^--- FAIL: (\S+)"),                 # go test
+    re.compile(r"^\s*●\s+(.+)$"),                      # jest
+)
+_ERROR_LINE = re.compile(
+    r"^E\s{2,}\S"                                    # pytest assertion detail
+    r"|\b[A-Z]\w*(?:Error|Exception)\b"              # exception names
+    r"|\berror(?:\[\w+\])?:|\bfatal:|No such file or directory|command not found|Permission denied"
+    r"|tool_use_error")
+_HARNESS_NOISE = ("Shell cwd was reset", "[This command modified")
+_INLINE_SCRIPT = re.compile(r"^(?:python3?|node|ruby|perl|bash|sh|zsh)\s+(?:-\s|-c\s|-e\s|-\s*<<|<<)")
+
+
 def error_signature(output: str) -> str:
-    for line in output.splitlines():
-        s = line.strip()
-        if s and not s.lower().startswith("exit code"):
-            return re.sub(r"\b\d+\b", "N", s)[:80]
-    return ""
+    """What identifies a failure: the failing tests, else the first error line, else the first line."""
+    lines = [ln.strip() for ln in (output or "").splitlines()]
+    lines = [ln for ln in lines if ln and not ln.lower().startswith("exit code") and not ln.startswith(_HARNESS_NOISE)]
+    for rx in _FAILING_TESTS:
+        tests = sorted({m.group(1) for ln in lines if (m := rx.match(ln))})
+        if tests:
+            return "tests: " + " ".join(tests)[:200]
+    hit = next((ln for ln in lines if _ERROR_LINE.search(ln)), lines[0] if lines else "")
+    return re.sub(r"\b\d+(?:\.\d+)?\b", "N", hit)[:160]
+
+
+def command_key(cmd: str) -> str:
+    """Bash command identity. Inline scripts (`python3 - <<EOF`, `node -e`) all share their first
+    words, so for them the whole normalised command is the key."""
+    parts = [p.strip() for p in re.split(r"&&|;|\|\|", cmd) if p.strip()]
+    body = next((p for p in parts if not re.match(r"^(cd|export|source|\.)\s", p)), cmd.strip())
+    if _INLINE_SCRIPT.match(body):
+        return re.sub(r"\s+", " ", cmd.strip())
+    return bash_signature(cmd)
+
+
+def failure_target(tool: str, inp: dict) -> str:
+    if tool == "Bash":
+        return command_key(str(inp.get("command", "")))
+    for k in ("file_path", "notebook_path", "path", "url", "pattern"):
+        if inp.get(k):
+            return f"{k}={inp[k]}"
+    return json.dumps(inp, sort_keys=True)[:200]
+
+
+def same_failure(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
+    """(tool, target, error_sig) pairs. A loop is the same failure repeating: same tool, and the same
+    error (whatever the command), or, with no error text to compare, the same target. A different
+    error from the same command is progress, not a repeat."""
+    (ta, ga, ea), (tb, gb, eb) = a, b
+    if ta != tb:
+        return False
+    if ea and eb:
+        return ea == eb
+    return ga == gb
+
+
+def _failure(c: ToolCall) -> tuple[str, str, str]:
+    return (c.name, failure_target(c.name, c.input), c.error_sig)
 
 
 def _similar(a: ToolCall, b: ToolCall) -> bool:
-    ca, cb = str(a.input.get("command", "")), str(b.input.get("command", ""))
-    if bash_signature(ca) == bash_signature(cb):
-        return True
-    ea, eb = error_signature(a.output), error_signature(b.output)
-    if ea and ea == eb:
-        return True
-    return SequenceMatcher(None, ca, cb).ratio() >= 0.7
+    return same_failure(_failure(a), _failure(b))
 
 
 def _is_test(cmd: str) -> bool:
@@ -486,7 +560,7 @@ def classify(traj: Trajectory) -> list[Loop]:
             continue
         if not c.is_error:
             close()
-        elif streak and not _similar(streak[-1], c):
+        elif streak and (not _similar(streak[-1], c) or c.index - streak[-1].index - 1 > LOOP_MAX_GAP):
             close()
             streak.append(c)
         else:
@@ -506,8 +580,17 @@ def classify(traj: Trajectory) -> list[Loop]:
         if c.name in EDIT_TOOLS and path:
             for key in [k for k in runs if k[0] == path]:
                 flush(key)
+        elif c.name == "Bash":
+            # a command that names the file may have regenerated it (a screenshot, a build output)
+            cmd = str(c.input.get("command", ""))
+            for key in [k for k in runs if os.path.basename(k[0]) and os.path.basename(k[0]) in cmd]:
+                flush(key)
         elif c.name == "Read" and path and not c.is_error:
-            runs.setdefault((path, c.input.get("offset"), c.input.get("limit")), []).append(c.index)
+            key = (path, c.input.get("offset"), c.input.get("limit"))
+            prev = calls[runs[key][-1]] if runs.get(key) else None
+            if prev and prev.content_hash and c.content_hash and prev.content_hash != c.content_hash:
+                flush(key)  # the file changed between reads: this read sees new content
+            runs.setdefault(key, []).append(c.index)
     for key in list(runs):
         flush(key)
 

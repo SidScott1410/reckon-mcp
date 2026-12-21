@@ -30,7 +30,7 @@ Reckon Summary: $0.77 total | $0.42 useful work (55% efficiency) | $0.35 loop wa
 | tool | `audit_agent_trajectory(window_minutes=30)` | every tool call classified with its dollar cost, the loops found, where the breaker fires, recovery advice |
 | tool | `recommend_model_routing(task_complexity, latency_target_ms)` | stay on Opus or Sonnet, route to Haiku, or self-host, with the list prices and berth predictions behind the call |
 | tool | `estimate_deployment_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms)` | predicted cost per million served tokens and p95 latency on MI300X, H100, A100 and L40S, with SLA feasibility and the Pareto frontier |
-| hook | `reckon-hook post-tool-use` | circuit breaker: 3 consecutive failures, or more than $1.50 spent since the first unresolved failure |
+| hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, or more than $1.50 spent while one failure keeps recurring |
 | hook | `reckon-hook stop` | the one-line receipt above |
 
 ## Install
@@ -119,13 +119,15 @@ Every call is **useful** unless the trace shows it was **loop waste**:
 
 | loop | rule | breaker fires at |
 |---|---|---|
-| `bash_retry` | 3+ consecutive failing `Bash` calls with similar signatures (same command head after stripping `cd …&&`, same first error line, or ≥70% similar). Other tools between them do not break the streak; a passing `Bash` does. Repeats the user asked for are excused (below) | the 3rd failure |
+| `bash_retry` | the same `Bash` failure 3+ times: the same error line (for test runs, the same set of failing tests), whatever the command, or the same command when there is no error text. A *different* error is progress and starts over. Inline scripts (`python3 - <<EOF`) match only if their text is identical. Other tools between the failures don't break the streak; a passing `Bash` or a gap of more than 8 calls does. Repeats the user asked for are excused (below) | the 3rd failure |
 | `repeated_read` | the same file slice (`file_path`, `offset`, `limit`) read 3+ times with no write to that file in between. Every read after the first is waste | the 3rd read |
 | `edit_rollback` | an `Edit` undone within 6 calls by the reverse `Edit`, a `Write` restoring `originalFile`, or `git checkout/restore` of the file | the undoing call |
 
 `verified_useful_spend_usd` is the subset of useful spend with positive evidence: a passing test run, an edit or write that was not rolled back, an error that was later resolved. `avoidable_spend_usd` is the loop waste spent after the first breaker point: what stopping there would have saved.
 
 **Repeats you asked for are not loops.** Identical failing runs are exactly what a thrashing loop looks like, and an agent can always say it is "checking for flakiness". So only *your* prompt excuses a repeat. If the latest user prompt asks for repetition ("run `pytest -q` 5 times", "twice", "3x", or "is it flaky?", which allows 3), that many runs of the named command are labelled `requested_repeat`. If no command is backticked, any Bash command counts. Those runs are useful spend and don't feed the breaker. Runs past the number asked for go through loop detection as usual, and a new prompt replaces the allowance. Live dogfooding found this: Claude was asked for exactly three runs, and the breaker called them waste.
+
+**Tested against real sessions for false positives.** Every rule here has been run over the author's own Claude Code history: 13 sessions, 1,520 tool calls, $127.62 of spend. Each flag it raised was read by hand. Three changes came out of that: a screenshot re-rendered between reads (a read of changed content is not a repeat), three *different* errors in a row while the agent fixed them one by one (progress, not a loop), and read-before-write refusals after which the agent switched approach. After those fixes the sweep flags nothing: no loops, $0.00 waste, no breaker trips. Run the same sweep on your own history with `python evals/real_session_sweep.py`. It's local only, and it exits non-zero if it flags anything. These sessions contained no confirmed real loop, so the sweep shows the rules don't cry wolf on this history. It doesn't measure how many real loops they catch. That comes from the eval, the tests and the live run below.
 
 This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
 

@@ -190,3 +190,73 @@ def test_requested_repeats_parsing(prompt, count, commands):
 def test_user_prompt_text(rec, expected):
     from reckon_mcp.ledger import user_prompt_text
     assert user_prompt_text(rec) == expected
+
+
+def _image_read(s, path, png_b64):
+    return s.call("Read", {"file_path": path}, "[image]",
+                  tool_use_result={"type": "image", "file": {"base64": png_b64, "type": "image/png"}})
+
+
+def test_rereading_a_file_that_changed_is_not_a_repeated_read(tmp_path):
+    """Found sweeping real sessions: a screenshot re-rendered between reads was flagged as a loop."""
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("88888888-rerender").user("Fix the mobile layout and check the screenshot.")
+    shot = "/work/shots/fixture-390.png"
+    for i, b64 in enumerate(["iVBORaaa", "iVBORbbb", "iVBORccc"]):
+        _image_read(s, shot, b64)
+        s.call("Edit", {"file_path": "/work/app.css", "old_string": f"w{i}", "new_string": f"w{i + 1}"}, "Updated.")
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert r.loops == [] and r.wasted_spend_usd == 0
+
+
+def test_bash_that_names_the_file_resets_the_read_run(tmp_path):
+    """No content to compare (plain-text results only): a command that names the file may have rewritten it."""
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("99999999-regen").user("Regenerate the report and check it.")
+    for _ in range(3):
+        s.call("Read", {"file_path": "/work/out/report.txt"}, "same text")
+        s.call("Bash", {"command": "python make_report.py > out/report.txt"}, "")
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert r.loops == []
+
+
+def test_identical_image_reread_is_still_a_loop(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("aaaaaaaa-same-image").user("What does the screenshot show?")
+    for _ in range(3):
+        _image_read(s, "/work/shots/a.png", "iVBORsame")
+    r = audit_file(s.write(tmp_path / "s.jsonl"))
+    assert [lp.kind for lp in r.loops] == ["repeated_read"] and r.loops[0].call_indices == [1, 2]
+
+
+def test_different_inline_scripts_are_different_commands():
+    from reckon_mcp.ledger import command_key
+    a = "cd ~/x && python3 - <<'EOF'\nprint(1)\nEOF"
+    b = "cd ~/x && python3 - <<'EOF'\nprint(2)\nEOF"
+    assert command_key(a) != command_key(b)
+    assert command_key("cd /a && pytest -q tests/x.py") == command_key("pytest -q tests/x.py")
+
+
+@pytest.mark.parametrize("out,sig", [
+    ("....F\nFAILED tests/t.py::test_a - assert 1 == 2\nFAILED tests/t.py::test_b - x\n2 failed in 1s",
+     "tests: tests/t.py::test_a tests/t.py::test_b"),
+    ("F.E.\nFAIL: test_add (test_calc.CalcTest.test_add)\nERROR: test_div (test_calc.CalcTest.test_div)",
+     "tests: test_add (test_calc.CalcTest.test_add) test_div (test_calc.CalcTest.test_div)"),
+    ("Traceback (most recent call last):\n  File x\nKeyError: 'a'\nShell cwd was reset to /x", "KeyError: 'a'"),
+    ("Exit code 1\n", ""),
+])
+def test_error_signature(out, sig):
+    from reckon_mcp.ledger import error_signature
+    assert error_signature(out) == sig
+
+
+def test_ledger_agrees_progress_is_not_a_loop(tmp_path):
+    from reckon_mcp.ledger import audit_file
+    from reckon_mcp.synthetic import Session
+    s = Session("14141414-ledger-progress").user("Fix the failing tests.")
+    for name in ("test_a", "test_b", "test_c"):
+        s.call("Bash", {"command": "pytest -q"}, f"FAILED tests/t.py::{name} - assert 1 == 2", is_error=True)
+    assert audit_file(s.write(tmp_path / "s.jsonl")).loops == []

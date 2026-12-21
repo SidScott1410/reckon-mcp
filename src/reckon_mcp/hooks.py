@@ -11,12 +11,18 @@ post-tool-use keeps a little state per session in sqlite (RECKON_STATE_DIR,
 default ~/.reckon-mcp/) and reads only the new tail of the transcript on each
 call, so the cost stays constant as the session grows.
 
-The breaker trips when either holds:
-  - 3 consecutive failing tool calls (RECKON_MAX_FAILURES). A success of a
-    different tool does not reset the streak (Edit, fail, Edit, fail is the
-    thrash pattern); a success of a tool that failed in the streak does.
-  - more than $1.50 (RECKON_LOOP_USD) spent since the first unresolved
-    failure: loop spend that no success has yet verified.
+The breaker watches for the same failure repeating (ledger.same_failure): the
+same tool with the same error line (the same failing tests, for test runs), or
+the same target when there is no error text. A different error is progress and
+starts a new streak. Successes of other tools in between do not end a streak
+(Edit, fail, Edit, fail is the thrash pattern); a success of a tool in the
+streak does, and so do more than 8 calls without the failure recurring.
+Repeats the user's prompt asked for ("run it 3 times") are excused.
+
+It trips when either holds:
+  - the same failure 3 times (RECKON_MAX_FAILURES), or
+  - more than $1.50 (RECKON_LOOP_USD) spent since the streak began, once the
+    failure has repeated at least once. Fires once per streak.
 
 When it trips the hook tells Claude, in the format Claude Code feeds back to
 the model: on PostToolUse, top-level {"decision": "block", "reason": ...}
@@ -37,12 +43,16 @@ import time
 from pathlib import Path
 
 from .ledger import (
+    LOOP_MAX_GAP,
     RepeatAllowance,
     allowance_covers,
     audit_file,
+    error_signature,
+    failure_target,
     format_receipt,
     masked_test_failure,
     requested_repeats,
+    same_failure,
     user_prompt_text,
 )
 from .pricing import usage_cost_usd
@@ -83,6 +93,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   failed_tools TEXT NOT NULL DEFAULT '[]',
   trips INTEGER NOT NULL DEFAULT 0,
   updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS breaker (
+  session_id TEXT PRIMARY KEY,
+  n_calls INTEGER NOT NULL DEFAULT 0,
+  last_failure TEXT,
+  last_failure_call INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS allowances (
   session_id TEXT PRIMARY KEY,
@@ -190,10 +206,26 @@ def is_failure(payload: dict) -> bool:
     return False
 
 
+def _failure_text(payload: dict) -> str:
+    if payload.get("error"):
+        return str(payload["error"])
+    r = payload.get("tool_response")
+    if isinstance(r, dict):
+        return f"{r.get('stdout', '')}\n{r.get('stderr', '')}\n{r.get('error', '')}"
+    return r if isinstance(r, str) else ""
+
+
 def record_tool_use(payload: dict) -> dict:
-    """Update session state; return {"tripped": bool, "message": str, ...}."""
+    """Update session state; return {"tripped": bool, "message": str, ...}.
+
+    A loop is the same failure repeating (ledger.same_failure): same tool and the same error, or the same
+    target when there is no error text. A different error is progress and starts a new streak; a gap of
+    more than LOOP_MAX_GAP calls since the last failure ends the streak; a success of a tool in the
+    streak ends it. The spend trigger needs the failure to have repeated at least once.
+    """
     sid = str(payload.get("session_id") or "unknown")
     tool = str(payload.get("tool_name") or "?")
+    inp = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     failed = is_failure(payload)
     con = connect()
     try:
@@ -203,20 +235,34 @@ def record_tool_use(payload: dict) -> dict:
             path = payload.get("transcript_path") or (row[0] if row else None)
             offset, total, loop, streak, ftools, trips = (row[1:] if row else (0, 0.0, 0.0, 0, "[]", 0))
             failed_tools = set(json.loads(ftools or "[]"))
+            b = con.execute("SELECT n_calls, last_failure, last_failure_call FROM breaker WHERE session_id = ?",
+                            (sid,)).fetchone()
+            n_calls, last_failure, last_call = (b[0], json.loads(b[1]) if b[1] else None, b[2]) if b else (0, None, 0)
+            n_calls += 1
             new_usd, offset = _new_cost(con, sid, path, int(offset))
             total += new_usd
+            spend_held_before = streak >= 2 and loop > _loop_usd()
+            if streak and n_calls - last_call - 1 > LOOP_MAX_GAP:  # the failure stopped recurring
+                streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
             if _use_allowance(con, sid, payload):
                 pass  # a repeat the user asked for: not a failure streak, and not loop spend
             elif failed:
-                loop = new_usd if streak == 0 else loop + new_usd
-                streak += 1
+                this = [tool, failure_target(tool, inp), error_signature(_failure_text(payload))]
+                if streak and last_failure and same_failure(tuple(last_failure), tuple(this)):
+                    streak, loop = streak + 1, loop + new_usd
+                else:  # first failure, or a different one: progress, so a new streak starts here
+                    streak, loop, failed_tools = 1, new_usd, set()
                 failed_tools.add(tool)
+                last_failure, last_call = this, n_calls
             elif tool in failed_tools:
-                streak, loop, failed_tools = 0, 0.0, set()
+                streak, loop, failed_tools, last_failure = 0, 0.0, set(), None
             elif streak:
                 loop += new_usd
             limit_n, limit_usd = _max_failures(), _loop_usd()
-            tripped = streak > 0 and (streak >= limit_n or loop > limit_usd) and (failed or loop > limit_usd)
+            by_count = failed and streak >= limit_n
+            # fire once per streak, on the first call where the failure has repeated and spend is over the limit
+            by_spend = streak >= 2 and loop > limit_usd and not spend_held_before
+            tripped = by_count or by_spend
             trips += int(tripped)
             con.execute(
                 "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET "
@@ -224,10 +270,12 @@ def record_tool_use(payload: dict) -> dict:
                 "loop_usd=excluded.loop_usd, fail_streak=excluded.fail_streak, "
                 "failed_tools=excluded.failed_tools, trips=excluded.trips, updated_at=excluded.updated_at",
                 (sid, path, offset, total, loop, streak, json.dumps(sorted(failed_tools)), trips, time.time()))
+            con.execute("INSERT OR REPLACE INTO breaker VALUES (?,?,?,?)",
+                        (sid, n_calls, json.dumps(last_failure) if last_failure else None, last_call))
     finally:
         con.close()
-    why = (f"{streak} consecutive failures" if streak >= limit_n
-           else f"${loop:.2f} spent since the first unresolved failure (limit ${limit_usd:.2f})")
+    why = (f"the same failure {streak} times in a row" if by_count
+           else f"${loop:.2f} spent while the same failure keeps recurring (limit ${limit_usd:.2f})")
     msg = (f"Reckon circuit breaker: {why} ({', '.join(sorted(failed_tools))}). Stop editing and retrying. "
            "Call the reckon-mcp tool `audit_agent_trajectory` (window_minutes=30), read its loops and "
            "recovery advice, and state a new hypothesis before the next change.")

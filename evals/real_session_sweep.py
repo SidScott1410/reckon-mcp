@@ -1,0 +1,82 @@
+"""False-positive sweep over your own Claude Code history. Local only: nothing leaves the machine.
+
+    python evals/real_session_sweep.py [transcript_dir]       default: ~/.claude/projects
+
+For every session transcript it runs (1) the ledger, listing every loop it flags, and (2) the
+PostToolUse breaker, replaying each tool call in order with that call's real dollar cost, so the
+spend trigger is exercised too, and listing every call where it would fire. Read each flag: on a
+history with no real loops, every flag is a false positive. Exits 1 if anything was flagged.
+
+This measures false positives only. A clean sweep says the rules don't cry wolf on your history,
+not how many real loops they catch; the eval and the tests cover that.
+"""
+from __future__ import annotations
+
+import glob
+import os
+import sys
+import tempfile
+
+os.environ.setdefault("RECKON_PRICES", "builtin")
+os.environ["RECKON_STATE_DIR"] = tempfile.mkdtemp(prefix="reckon-sweep-")
+
+from reckon_mcp import hooks  # noqa: E402
+from reckon_mcp.ledger import audit_file, parse_transcript  # noqa: E402
+
+
+def replay_breaker(path: str) -> list[tuple[int, str]]:
+    t = parse_transcript(path)
+    sid = "sweep-" + os.path.basename(path)
+    costs = iter([c.cost_usd for c in t.calls])
+    hooks._new_cost = lambda con, s, p, offset: (next(costs, 0.0), offset)  # real per-call cost
+    prompts, pi, fired = sorted(t.prompts, key=lambda p: p.before_call), 0, []
+    con = hooks.connect()
+    try:
+        for c in t.calls:
+            while pi < len(prompts) and prompts[pi].before_call <= c.index:
+                with con:
+                    hooks._set_allowance(con, sid, prompts[pi].allowance)
+                pi += 1
+            payload = {"session_id": sid, "tool_name": c.name, "tool_input": c.input,
+                       "hook_event_name": "PostToolUseFailure" if c.is_error else "PostToolUse"}
+            if c.is_error:
+                payload["error"] = c.output
+            else:
+                payload["tool_response"] = ({"stdout": c.output, "stderr": ""} if c.name == "Bash"
+                                            else {"type": "text"})
+            res = hooks.record_tool_use(payload)
+            if res["tripped"]:
+                fired.append((c.index, res["message"]))
+    finally:
+        con.close()
+    return fired
+
+
+def main() -> int:
+    root = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/.claude/projects")
+    files = [f for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True) if "/subagents/" not in f]
+    calls = total = waste = 0
+    flags: list[str] = []
+    for f in sorted(files):
+        name = os.path.relpath(f, root)
+        try:
+            r = audit_file(f)
+        except Exception as exc:  # noqa: BLE001
+            flags.append(f"{name}: could not parse ({exc!r})")
+            continue
+        calls += len(r.calls)
+        total += r.total_spend_usd
+        waste += r.wasted_spend_usd
+        for lp in r.loops:
+            flags.append(f"{name}: ledger {lp.kind} at calls {lp.call_indices} ({lp.signature})")
+        for idx, msg in replay_breaker(f):
+            flags.append(f"{name}: breaker would fire at call {idx}: {msg[:100]}")
+    print(f"sessions {len(files)} | tool calls {calls} | spend ${total:.2f} | flagged waste ${waste:.2f} "
+          f"| flags {len(flags)}")
+    for line in flags:
+        print("  " + line)
+    return 1 if flags else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

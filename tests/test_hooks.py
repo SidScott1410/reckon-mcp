@@ -83,8 +83,9 @@ def test_loop_spend_threshold_trips_before_three_failures(tmp_path, monkeypatch)
         if hooks.hook_output(pl, hooks.record_tool_use(pl)):
             fired = i
             break
-    # first failure at call 1 opens the streak with ~$0.07; the edit at call 2 takes it past $0.10
-    assert fired == 2
+    # call 1 fails (~$0.07), the edit at call 2 takes the spend past $0.10, but the spend trigger waits
+    # for the failure to repeat: call 3 repeats it, so the breaker fires there, before the third failure
+    assert fired == 3
 
 
 def test_incremental_cost_matches_full_parse(tmp_path):
@@ -116,7 +117,7 @@ def test_breaker_fires_when_a_pipe_hides_the_failing_exit_code(tmp_path):
     outputs = [run(["post-tool-use"], pl).stdout for pl in s.replay(tmp_path / "s.jsonl")]
     assert [bool(o.strip()) for o in outputs] == [False, False, True]
     out = json.loads(outputs[2])
-    assert out["decision"] == "block" and "3 consecutive failures" in out["reason"]
+    assert out["decision"] == "block" and "the same failure 3 times in a row" in out["reason"]
 
 
 def test_piped_test_output_that_passes_is_not_a_failure():
@@ -139,4 +140,86 @@ def test_hook_trips_on_repeats_beyond_the_request(tmp_path):
     from reckon_mcp.synthetic import requested_then_thrash
     outputs = [run(["post-tool-use"], pl).stdout for pl in requested_then_thrash().replay(tmp_path / "s.jsonl")]
     assert [bool(o.strip()) for o in outputs] == [False] * 5 + [True]
-    assert "3 consecutive failures" in json.loads(outputs[5])["reason"]
+    assert "the same failure 3 times in a row" in json.loads(outputs[5])["reason"]
+
+
+# ---- found by replaying the author's real sessions through the breaker: progress is not a loop
+
+def _bash(s, cmd, out, err=True):
+    return s.call("Bash", {"command": cmd}, out, is_error=err)
+
+
+def _hook_fires(s, tmp_path):
+    return [i for i, pl in enumerate(s.replay(tmp_path / "s.jsonl"))
+            if hooks.hook_output(pl, hooks.record_tool_use(pl))]
+
+
+def test_three_different_errors_in_a_row_are_progress(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("bbbbbbbb-progress").user("Get the test suite green.")
+    _bash(s, "pytest -q 2>&1 | tail -40", "ERROR tests/test_server.py\nImportError: cannot import name 'FastMCP'")
+    _bash(s, "sed -i '' 's/mcp>=1.2/mcp>=1.2,<2/' pyproject.toml && pip install -e .",
+          "error: subprocess-exited-with-error")
+    _bash(s, "python3 - <<'EOF'\nimport re\nopen('t.py').read()\nEOF",
+          "FAILED tests/test_ledger.py::test_turns - assert 7 == 6")
+    _bash(s, "pytest -q", "47 passed in 2.28s", err=False)
+    assert _hook_fires(s, tmp_path) == []
+
+
+def test_each_run_failing_a_different_test_is_progress(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("cccccccc-different-tests").user("Fix the failing tests.")
+    for name in ("test_a", "test_b", "test_c"):
+        _bash(s, "pytest -q", f"FAILED tests/test_x.py::{name} - assert 1 == 2\n1 failed, 9 passed in 0.5s")
+        s.call("Edit", {"file_path": "/w/x.py", "old_string": name, "new_string": name + "_"}, "Updated.")
+    assert _hook_fires(s, tmp_path) == []
+
+
+def test_read_before_write_refusals_then_switching_approach(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("dddddddd-not-read").user("Write the components.")
+    refused = "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
+    s.call("Edit", {"file_path": "/w/A.tsx", "old_string": "a", "new_string": "b"}, refused, is_error=True)
+    s.call("Edit", {"file_path": "/w/A.tsx", "old_string": "a", "new_string": "b"}, refused, is_error=True)
+    for i in range(4):
+        _bash(s, f"cat > /w/C{i}.tsx <<'EOF'\nx\nEOF", "ok", err=False)
+    s.call("Write", {"file_path": "/w/B.tsx", "content": "x"}, refused, is_error=True)
+    assert _hook_fires(s, tmp_path) == []
+
+
+def test_one_failure_then_long_useful_work_does_not_trip_on_spend(tmp_path, monkeypatch):
+    from reckon_mcp.synthetic import Session
+    monkeypatch.setenv("RECKON_LOOP_USD", "0.10")
+    s = Session("eeeeeeee-one-failure").user("Research and write it up.")
+    s.call("WebFetch", {"url": "https://example.com/a"}, "Error: 404", is_error=True)
+    for i in range(6):
+        s.call("Read", {"file_path": f"/w/f{i}.md"}, "text")
+    assert _hook_fires(s, tmp_path) == []
+
+
+def test_the_same_failure_far_apart_is_not_one_loop(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("ffffffff-far-apart").user("Ship the feature.")
+    for _ in range(3):
+        _bash(s, "make lint", "error: line too long")
+        for i in range(10):
+            s.call("Read", {"file_path": f"/w/g{i}.py"}, f"text {i}")
+    assert _hook_fires(s, tmp_path) == []
+
+
+def test_same_error_through_varied_commands_is_still_a_loop(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("12121212-varied-cmds").user("Run the app.")
+    err = "Traceback (most recent call last):\nModuleNotFoundError: No module named 'httpx'"
+    for cmd in ("python app.py", "python3 app.py", "python3 -m app"):
+        _bash(s, cmd, err)
+    assert _hook_fires(s, tmp_path) == [2]
+
+
+def test_identical_inline_script_failing_identically_is_a_loop(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("13131313-same-script").user("Patch the config.")
+    for _ in range(3):
+        _bash(s, "python3 - <<'EOF'\nimport json\njson.load(open('c.json'))\nEOF",
+              "json.decoder.JSONDecodeError: line 3")
+    assert _hook_fires(s, tmp_path) == [2]
