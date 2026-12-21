@@ -1,0 +1,38 @@
+# Why Autonomous Agents Need Economic Proprioception
+
+*Research PM memo · Sidney Scott, Reckon Research · December 2026*
+
+## The problem
+
+AI is the first trillion-dollar infrastructure that cannot yet state, in a standard unit, what its output costs. [The Missing Meter](https://themissingmeter.org) names the unit that is missing: the **served token**, one output token delivered inside its latency target and above a declared quality floor. Dollars per GPU-hour price the machine. Tokens per second measure activity. Neither measures work that counted.
+
+Autonomous agents make the gap worse. A chat model spends one response at a time, and a person reads each one. A coding agent spends dozens of responses per task, and nobody reads the middle ones. When an agent thrashes (re-running a failing command, re-reading a file it has not changed, undoing its own edit), every one of those calls is billed at the same rate as the call that fixed the bug. The invoice cannot tell them apart. Neither can the agent.
+
+## The claim
+
+An agent that cannot sense its own spend cannot bound it. Humans get this sense for free: you notice the third time you retype the same command. Agents need it built: a running, outcome-classified account of what they have spent and whether it produced anything. That is economic proprioception. It turns the served-token rule from an accounting convention into a control signal.
+
+Three properties make it useful rather than decorative:
+
+1. **Outcome-classified, not volume-counted.** Token totals already exist; ccusage and Claude Code's own `/cost` report them. What they do not report is which dollars bought work. The split is the product. Prompt caching sharpens this: by mid-session most input tokens are cache reads, billed at a tenth to a twentieth of the input rate on current Claude list prices, so token share and dollar share diverge, and only dollars matter.
+2. **In the loop, not after it.** A report read the next morning is a post-mortem. The same signal at the third identical failure is a circuit breaker. Claude Code hooks put it there: a `PostToolUse` hook can send text straight back to the model next to the tool result.
+3. **Honest about what it knows.** A meter that guesses is worse than none. Prices here carry a source URL and read time. An unknown model is reported as unpriced, never estimated. Self-host costs are labelled as roofline predictions, not measurements.
+
+## What this changes in agentic UX
+
+- **Cost-bounded autonomy.** "Work on this until it is done" becomes "work on this while spend keeps buying verified progress". The bound is on unverified spend (dollars since the last passing test or resolved error), not on total spend. A long, productive session should never trip it; a short thrash should.
+- **Interruption with a reason.** A breaker that stops the agent must say why and what to do next. Here it names the loop, its dollar cost, and one recovery step (read the error once, form one hypothesis, change approach), and it tells the user at the same moment.
+- **Routing as a consequence, not a setting.** Once spend is visible per task, "should this subtask run on a smaller model, or on self-hosted silicon?" becomes a question with a priced answer. The answer can be no. If the cheaper path cannot meet the latency target, its cost per served token is undefined rather than low.
+
+## What reckon-mcp tests, and what it does not
+
+The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its eval is synthetic and says so: five scripted sessions with known loops, asserting the exact call where the breaker fires and the loop spend it would have prevented. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session, a sanity check rather than a validation.
+
+Open questions, in priority order:
+
+1. **Base rates.** How often do real agent sessions loop, and what share of spend is loop waste? Unknown. Answering it needs opt-in transcripts from many users, not one machine.
+2. **False trips.** Some retries are legitimate: flaky tests, network waits, a long build. The cost of a false stop is user trust. The threshold (three failures or $1.50) is a starting point, not a measured optimum.
+3. **Does the warning change behaviour?** The hook can tell the model to stop. Whether the model then recovers better than it would have alone is an empirical question. It needs an A/B on matched tasks.
+4. **Verified progress beyond tests.** "A test passed" is a strong signal, but many tasks have no tests. A general notion of verified progress is the hard part of the served-token idea applied to agents.
+
+The bet underneath all of it is the Missing Meter's: whoever meters the work defines the business. Agents will be bought by the outcome, and the outcome has to be measured in a unit both sides can check.

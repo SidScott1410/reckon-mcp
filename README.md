@@ -1,0 +1,176 @@
+# reckon-mcp
+
+**Claude Code can see your files, your tests and your git history, but not what it is spending or whether that spend is buying anything. reckon-mcp gives it that sense.** It prices every turn from the session transcript and splits the spend into useful work and loop waste. When a session thrashes, it trips a circuit breaker and tells the model to stop and audit itself.
+
+One local MCP server plus two Claude Code hooks, built from three small open-source primitives:
+
+| primitive | what reckon-mcp uses from it | installed how |
+|---|---|---|
+| [agent-cost](https://github.com/SidScott1410/agent-cost) | its outcome classification (a token is useful unless the trace shows otherwise), its transcript parsing (merge records by `message.id`), its cache-write pricing | ideas and conventions; optional extra `live` |
+| [tokenprice](https://github.com/SidScott1410/tokenprice) | per-model prices with a source URL and read time on every row | optional extra `live`; a snapshot of its first-party Anthropic rows ships built in |
+| [berth-placement](https://pypi.org/project/berth-placement/) | roofline estimator, accelerator fleet and model priors | hard dependency (on PyPI, stdlib only); vendored fallback |
+
+```
+$ reckon-hook stop < hook.json
+Reckon Summary: $0.77 total | $0.42 useful work (55% efficiency) | $0.35 loop waste
+```
+
+See [THESIS.md](THESIS.md) for why this matters: agents need a served-token meter, not just a token counter.
+
+## What it exposes
+
+| | name | what it returns |
+|---|---|---|
+| resource | `reckon://session/current/health` | burn rate ($/hour over the last 30 min), efficiency ratio, active loop warnings, receipt |
+| tool | `audit_agent_trajectory(window_minutes=30)` | every tool call classified with its dollar cost, the loops found, where the breaker fires, recovery advice |
+| tool | `recommend_model_routing(task_complexity, latency_target_ms)` | stay on Opus or Sonnet, route to Haiku, or self-host, with the list prices and berth predictions behind the call |
+| tool | `estimate_deployment_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms)` | predicted cost per million served tokens and p95 latency on MI300X, H100, A100 and L40S, with SLA feasibility and the Pareto frontier |
+| hook | `reckon-hook post-tool-use` | circuit breaker: 3 consecutive failures, or more than $1.50 spent since the first unresolved failure |
+| hook | `reckon-hook stop` | the one-line receipt above |
+
+## Install
+
+```bash
+git clone https://github.com/SidScott1410/reckon-mcp && cd reckon-mcp
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev]'
+```
+
+Optional: install the live price feed and agent-cost from GitHub. Neither is on PyPI. **The PyPI package called `agentcost` is an unrelated project**, so do not `pip install agentcost`.
+
+```bash
+pip install -e '.[live]'
+```
+
+Python 3.11 or newer. `mcp` is pinned below 2.0 because mcp 2.x renamed `FastMCP` to `MCPServer`.
+
+## Wire it into Claude Code
+
+Use absolute paths to the venv's scripts. Hooks and MCP servers run outside your shell's activated venv. Below, replace `/path/to/reckon-mcp` with your clone.
+
+**1. The MCP server.** Project scope writes `.mcp.json` in the project root. Claude Code reads MCP servers from there, not from `.claude/settings.json`.
+
+```bash
+claude mcp add --scope project reckon -- /path/to/reckon-mcp/.venv/bin/reckon-mcp
+```
+
+or write `.mcp.json` yourself:
+
+```json
+{
+  "mcpServers": {
+    "reckon": {
+      "command": "/path/to/reckon-mcp/.venv/bin/reckon-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Claude Code asks you to approve project-scoped servers the first time it sees them.
+
+**2. The hooks** go in `.claude/settings.json` (project) or `~/.claude/settings.json` (all projects):
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook post-tool-use", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "/path/to/reckon-mcp/.venv/bin/reckon-hook stop --system-message", "timeout": 30 }] }
+    ]
+  }
+}
+```
+
+Why it is wired this way:
+
+- **Both post-tool events.** Claude Code 2.1.x sends failed tool calls to `PostToolUseFailure`, not to `PostToolUse`, so the breaker has to listen to both to count failures.
+- **How the warning reaches the model.** On `PostToolUse` the hook prints `{"decision": "block", "reason": ...}`. The tool has already run, and Claude Code shows the reason to Claude next to the result. On `PostToolUseFailure` it uses `hookSpecificOutput.additionalContext`. Either way, a `systemMessage` tells you at the same time.
+- **`--system-message` on Stop.** Plain stdout from a Stop hook that exits 0 is not shown to the user. `reckon-hook stop` prints the bare receipt line, which is right for scripts. `--system-message` wraps the same line as `{"systemMessage": ...}` so Claude Code displays it. The Stop hook never blocks Claude from stopping.
+- **It fails open.** Any bad input, missing transcript or sqlite error makes the hook exit 0 with no output. Set `RECKON_DEBUG=1` to see the exception on stderr.
+
+## How spend is classified
+
+The ledger reads `~/.claude/projects/**/*.jsonl` (override with `CLAUDE_TRANSCRIPT_DIR`; pin one file with `RECKON_TRANSCRIPT`). The schema was taken from real Claude Code 2.1.x transcripts, not guessed:
+
+- **Turns and usage.** Each API response is written as several `assistant` records, one per content block. They share `message.id` and repeat the same `message.usage`, so they are merged by id. Counting each record would double the bill.
+- **Pricing.** Each turn is priced as input × input rate + output × output rate + cache reads × cached rate + cache writes. The writes are split as the transcript records them: `cache_creation.ephemeral_5m_input_tokens` at 1.25× input and `ephemeral_1h_input_tokens` at 2× input.
+- **Attribution.** A turn that issues *k* tool calls gives each call 1/*k* of its cost.
+- **Results.** Each call's outcome comes from the matching `tool_result` block (`is_error`) and the record's `toolUseResult`.
+
+Every call is **useful** unless the trace shows it was **loop waste**:
+
+| loop | rule | breaker fires at |
+|---|---|---|
+| `bash_retry` | 3+ consecutive failing `Bash` calls with similar signatures (same command head after stripping `cd …&&`, same first error line, or ≥70% similar). Other tools between them do not break the streak; a passing `Bash` does | the 3rd failure |
+| `repeated_read` | the same file slice (`file_path`, `offset`, `limit`) read 3+ times with no write to that file in between. Every read after the first is waste | the 3rd read |
+| `edit_rollback` | an `Edit` undone within 6 calls by the reverse `Edit`, a `Write` restoring `originalFile`, or `git checkout/restore` of the file | the undoing call |
+
+`verified_useful_spend_usd` is the subset of useful spend with positive evidence: a passing test run, an edit or write that was not rolled back, an error that was later resolved. `avoidable_spend_usd` is the loop waste spent after the first breaker point: what stopping there would have saved.
+
+This is deliberately conservative. Edits made between failing test runs count as useful, though in a thrash many are not. A single failure that is never resolved is labelled `unresolved_error` but is not counted as waste.
+
+## Measured, assumed and predicted
+
+| number | status |
+|---|---|
+| token counts | **measured**: read from Claude Code's own `message.usage` |
+| Claude prices | **published list prices** with source and read time. Live from tokenprice when installed, else the built-in snapshot of its first-party Anthropic rows (read 2026-11-15). Unknown models are reported as `unpriced_models`, never estimated |
+| cache-write multipliers (1.25×, 2×) | Anthropic's published convention, applied in code |
+| loop classification | a **heuristic** with fixed thresholds (3 failures, 3 reads, 6-call rollback window, $1.50). Not tuned on real loop data, because no labelled corpus exists yet |
+| deployment frontier, self-host routing | **predictions** from berth's roofline: public specs, assumed achievable-efficiency factors, representative on-demand $/hour. Each result says so in `basis` |
+| p95 latency | without `arrival_rps` it is the single-request service time (no queue), and `latency_basis` says so. With `arrival_rps` it adds the p95 wait of an M/M/c queue over batch slots, berth's queueing model |
+| API latency for Claude models | **not modelled**. No measured latency ships with this tool, so the routing tool never claims one |
+
+One sanity check on real data: for one 583-turn Claude Opus 5.5 session on the author's machine, the ledger totalled $65.13. The `totalCostUSD` Claude Code wrote to the same transcript was $67.67, so the ledger was 3.8% lower. The gap probably comes from calls this parser does not see in that file, such as subagent transcripts and background title generation. That is not confirmed. `audit_agent_trajectory` returns Claude Code's own figure as `claude_code_reported_cost_usd` whenever the transcript contains one, so you can reconcile your own sessions.
+
+## Fallbacks
+
+| if this is missing | reckon-mcp does |
+|---|---|
+| `tokenprice` | prices from the built-in snapshot, `origin: builtin` in the output |
+| `agentcost` | nothing changes. reckon-mcp reimplements the conventions it needs and does not import it at runtime |
+| `berth-placement`, or its API changed | a vendored copy of berth 0.8.0's priors and roofline for the four accelerators, `engine: vendored berth 0.8.0 priors`. A test checks the copy matches the installed berth to 1e-9 |
+| a transcript | the health resource returns `status: no_transcript`; the Stop hook falls back to the spend the post-tool hook accumulated |
+
+`RECKON_PRICES=builtin` pins prices to the snapshot (the tests and eval use it). `RECKON_PRICES=live` makes tokenprice pull its hourly feed from GitHub once per process. Without it, a git install of tokenprice has no local records, because its `prices/` snapshot is outside the Python package, so prices come from the built-in snapshot. The breaker thresholds are `RECKON_MAX_FAILURES` (default 3) and `RECKON_LOOP_USD` (default 1.50). Hook state lives in `RECKON_STATE_DIR` (default `~/.reckon-mcp/state.sqlite3`). The post-tool hook reads only the new tail of the transcript on each call, so its cost does not grow with the session.
+
+## Run the tests and the eval
+
+```bash
+pytest
+```
+
+```bash
+python evals/loop_detection_eval.py
+```
+
+The eval has no network access and is deterministic. It runs five synthetic sessions written in the real transcript schema: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+
+```
+session           calls    total    waste   eff  trip  hook    saved
+clean_feature         5   0.4202   0.0000  100%     -     -   0.0000
+clean_recovered       4   0.3502   0.0000  100%     -     -   0.0000
+bash_retry_loop      10   0.7704   0.3502   55%     5     5   0.1401
+repeated_reads       10   0.7704   0.2101   73%     3     -   0.0700
+edit_rollback         8   0.6304   0.2802   56%     3     -   0.1401
+```
+
+`trip` is where the ledger's breaker fires; `hook` is where the live hook fired when the session was replayed through it with the transcript growing call by call. The hook only watches failures and loop spend. Read loops and rollbacks are caught by `audit_agent_trajectory`, not by the hook. Because the sessions are synthetic, this eval shows the detector does what it claims on known patterns. It says nothing about how often real sessions loop.
+
+To check the server by hand:
+
+```bash
+npx @modelcontextprotocol/inspector .venv/bin/reckon-mcp
+```
+
+## Status
+
+v0.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: a labelled corpus of real loops to set the thresholds, and an A/B test of whether the breaker's warning actually improves recovery.
+
+Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.

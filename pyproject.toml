@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reckon-mcp"
+version = "0.1.0"
+description = "Economic proprioception for Claude Code: live spend, loop-waste detection and inference placement as an MCP server plus hooks."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{ name = "Sidney Scott" }]
+keywords = ["mcp", "claude-code", "agents", "cost", "hooks", "inference", "placement"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Libraries",
+]
+# berth-placement is the one primitive published on PyPI (stdlib only, by
+# design), so it is a hard dependency. reckon_mcp still imports it lazily and
+# falls back to a vendored copy of its priors if it is missing or its API moves.
+dependencies = [
+  "mcp[cli]>=1.2,<2",  # FastMCP; mcp 2.x renamed it MCPServer
+  "pydantic>=2.6",
+  "berth-placement>=0.8",
+]
+
+[project.optional-dependencies]
+# tokenprice and agent-cost are not on PyPI. Note the PyPI name `agentcost` is
+# an unrelated project by someone else, so it is deliberately NOT referenced by
+# name here. Both are pulled from GitHub. Direct references are fine for a
+# local install but PyPI refuses them in uploaded metadata, so this extra must
+# change before reckon-mcp itself is published.
+live = [
+  "tokenprice @ git+https://github.com/SidScott1410/tokenprice",
+  "agentcost @ git+https://github.com/SidScott1410/agent-cost",
+]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+reckon-mcp = "reckon_mcp.server:main"
+reckon-hook = "reckon_mcp.hooks:main"
+
+[project.urls]
+Homepage = "https://github.com/SidScott1410/reckon-mcp"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

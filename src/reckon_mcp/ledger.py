@@ -1,0 +1,485 @@
+"""Claude Code transcript -> classified tool calls -> dollars.
+
+Claude Code writes one JSONL per session under ~/.claude/projects/<project>/.
+The fields used here, as observed in Claude Code 2.1.x transcripts:
+
+  assistant record   message.id, message.model, message.usage, message.content[]
+                     (content blocks of type "tool_use" carry id, name, input).
+                     One API response is written as several records, one per
+                     content block, sharing message.id and repeating the same
+                     usage. Records are merged by id so tokens count once.
+  user record        message.content[] blocks of type "tool_result" carry
+                     tool_use_id, content and is_error; the record's
+                     toolUseResult holds structured output (Bash stdout/stderr,
+                     Read file slice, Edit originalFile).
+  usage              input_tokens, output_tokens, cache_read_input_tokens,
+                     cache_creation_input_tokens, cache_creation.{ephemeral_5m,
+                     ephemeral_1h}_input_tokens.
+
+The format is undocumented and changes. Unknown lines are skipped and counted.
+
+Cost attribution: a turn (one API response) that emits k tool calls assigns
+cost/k to each call: the tokens spent deciding to make it. A turn with no
+tool call is a "respond" turn; its cost is in the total and counted as useful.
+
+Classification is conservative, as in agent-cost: a call is useful unless the
+trace shows it was loop waste. Three loop patterns are detected:
+
+  bash_retry      3+ consecutive failing Bash calls with similar signatures
+                  (other tools may sit between them; a passing Bash ends it)
+  repeated_read   the same file slice Read 3+ times with no write to the file
+                  in between; every read after the first is waste
+  edit_rollback   an edit undone within a few calls, by a reverse Edit, a Write
+                  restoring the original, or git checkout/restore of the file
+
+Each loop records the call at which a circuit breaker would have fired (the
+third failure, the third read, the reverting call) and the loop waste spent
+after that point: what stopping there would have saved.
+
+"Verified" useful spend is the subset with positive evidence: a passing test
+run, an edit or write that was not rolled back, an error that was resolved.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .pricing import lookup, usage_cost_usd
+
+LOOP_THRESHOLD = 3
+ROLLBACK_WINDOW = 6  # calls within which an undo counts as an immediate rollback
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+_TEST_CMD = re.compile(
+    r"\b(pytest|py\.test|unittest|tox|nox|jest|vitest|mocha|go test|cargo test|npm (run )?test|"
+    r"yarn test|pnpm test|make test|rspec|phpunit|ctest|mvn test|gradle test|evals?/\S+\.py)\b"
+)
+_GIT_RESTORE = re.compile(r"\bgit\s+(checkout|restore)\b(?:\s+\S+)*?\s+(?:--\s+)?(\S+)\s*$")
+
+Category = Literal["useful", "waste"]
+LoopKind = Literal["bash_retry", "repeated_read", "edit_rollback"]
+
+
+def default_transcript_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_TRANSCRIPT_DIR") or Path.home() / ".claude" / "projects")
+
+
+# ---------------------------------------------------------------- models
+
+
+class ToolCall(BaseModel):
+    index: int
+    id: str
+    name: str
+    input: dict = Field(default_factory=dict)
+    timestamp: datetime | None = None
+    turn_id: str | None = None
+    model: str | None = None
+    is_error: bool = False
+    has_result: bool = False
+    output: str = ""
+    result_meta: dict = Field(default_factory=dict)
+    cost_usd: float = 0.0
+    category: Category = "useful"
+    label: str = "ok"
+    loop_id: int | None = None
+
+    def brief(self) -> str:
+        i = self.input
+        if self.name == "Bash":
+            return _clip(str(i.get("command", "")), 100)
+        if "file_path" in i:
+            return str(i["file_path"])
+        return _clip(json.dumps(i, sort_keys=True), 100)
+
+
+class Loop(BaseModel):
+    id: int
+    kind: LoopKind
+    signature: str
+    call_indices: list[int]
+    trip_index: int  # the tool call at which the circuit breaker fires
+    waste_usd: float
+    avoidable_usd: float  # loop waste spent after trip_index
+    advice: str
+
+
+class Turn(BaseModel):
+    id: str
+    model: str | None
+    timestamp: datetime | None
+    usage: dict
+    cost_usd: float | None
+    tool_ids: list[str] = Field(default_factory=list)
+
+
+class Trajectory(BaseModel):
+    path: str | None = None
+    session_id: str | None = None
+    turns: list[Turn] = Field(default_factory=list)
+    calls: list[ToolCall] = Field(default_factory=list)
+    skipped_lines: int = 0
+    claude_code_reported_cost_usd: float | None = None  # from a `cost-state` record, when Claude Code wrote one
+
+
+class LedgerReport(BaseModel):
+    session_id: str | None
+    path: str | None
+    window_minutes: int | None
+    started_at: datetime | None
+    ended_at: datetime | None
+    models: list[str]
+    unpriced_models: list[str]
+    price_origin: list[str]
+    turns: int
+    tool_calls: int
+    total_spend_usd: float
+    useful_spend_usd: float
+    verified_useful_spend_usd: float
+    wasted_spend_usd: float
+    respond_spend_usd: float
+    efficiency_ratio: float
+    burn_rate_usd_per_hour: float
+    avoidable_spend_usd: float  # loop waste after the first trip: what stopping there would have saved
+    first_trip_index: int | None
+    loops: list[Loop]
+    calls: list[ToolCall]
+    skipped_lines: int = 0
+    claude_code_reported_cost_usd: float | None = None
+
+    def receipt(self) -> str:
+        return format_receipt(self.total_spend_usd, self.useful_spend_usd, self.wasted_spend_usd)
+
+
+def format_receipt(total: float, useful: float, waste: float) -> str:
+    eff = (useful / total * 100) if total > 0 else 100.0
+    return (f"Reckon Summary: ${total:.2f} total | ${useful:.2f} useful work "
+            f"({eff:.0f}% efficiency) | ${waste:.2f} loop waste")
+
+
+# ---------------------------------------------------------------- parsing
+
+
+def _clip(s: str, n: int) -> str:
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _ts(s) -> datetime | None:
+    if not isinstance(s, str) or not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _blocks(msg: dict) -> list[dict]:
+    c = msg.get("content") if isinstance(msg, dict) else None
+    return [b for b in c if isinstance(b, dict)] if isinstance(c, list) else []
+
+
+def _result_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+    return ""
+
+
+def parse_records(records: Iterable[dict], path: str | None = None) -> Trajectory:
+    traj = Trajectory(path=path)
+    turns: dict[str, Turn] = {}
+    calls: dict[str, ToolCall] = {}
+    order: list[str] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            traj.skipped_lines += 1
+            continue
+        traj.session_id = traj.session_id or rec.get("sessionId") or rec.get("session_id")
+        typ = rec.get("type")
+        msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+        ts = _ts(rec.get("timestamp"))
+        if typ == "assistant":
+            mid = msg.get("id") or rec.get("uuid") or f"anon-{len(turns)}"
+            usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+            turn = turns.get(mid)
+            if turn is None:
+                turn = Turn(id=mid, model=msg.get("model"), timestamp=ts, usage=usage, cost_usd=None)
+                turns[mid] = turn
+            elif usage:
+                turn.usage = usage  # repeated per content block; keep the latest copy
+            for b in _blocks(msg):
+                if b.get("type") == "tool_use" and b.get("id") and b["id"] not in calls:
+                    calls[b["id"]] = ToolCall(
+                        index=len(order), id=b["id"], name=str(b.get("name", "?")),
+                        input=b.get("input") if isinstance(b.get("input"), dict) else {},
+                        timestamp=ts, turn_id=mid, model=msg.get("model"),
+                    )
+                    order.append(b["id"])
+                    turn.tool_ids.append(b["id"])
+        elif typ == "user":
+            tur = rec.get("toolUseResult")
+            for b in _blocks(msg):
+                if b.get("type") != "tool_result":
+                    continue
+                c = calls.get(b.get("tool_use_id"))
+                if c is None:
+                    continue
+                c.has_result = True
+                c.is_error = bool(b.get("is_error"))
+                c.output = _clip(_result_text(b.get("content")), 2000)
+                if isinstance(tur, dict):
+                    c.result_meta = tur
+        elif typ == "cost-state" and isinstance(rec.get("totalCostUSD"), int | float):
+            traj.claude_code_reported_cost_usd = float(rec["totalCostUSD"])
+        elif typ is None:
+            traj.skipped_lines += 1
+    for t in turns.values():
+        t.cost_usd = usage_cost_usd(t.model, t.usage) if t.model else 0.0
+        if t.tool_ids:
+            share = (t.cost_usd or 0.0) / len(t.tool_ids)
+            for tid in t.tool_ids:
+                calls[tid].cost_usd = share
+    traj.turns = list(turns.values())
+    traj.calls = [calls[i] for i in order]
+    return traj
+
+
+def parse_transcript(path: str | Path) -> Trajectory:
+    path = Path(path)
+    recs: list[dict] = []
+    skipped = 0
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                recs.append(json.loads(line))
+            except json.JSONDecodeError:
+                skipped += 1
+    traj = parse_records(recs, path=str(path))
+    traj.skipped_lines += skipped
+    return traj
+
+
+def latest_transcript(root: Path | None = None) -> Path | None:
+    root = root or default_transcript_dir()
+    if not root.exists():
+        return None
+    files = [p for p in root.rglob("*.jsonl") if p.is_file()]
+    return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+
+# ---------------------------------------------------------------- signatures
+
+
+def bash_signature(cmd: str) -> str:
+    """Strip `cd x &&` prefixes and env assignments, keep the first three words, numbers -> N."""
+    parts = [p.strip() for p in re.split(r"&&|;|\|\|", cmd) if p.strip()]
+    parts = [p for p in parts if not re.match(r"^(cd|export|source|\.)\s", p)] or parts or [""]
+    words = [w for w in parts[0].split() if not re.match(r"^\w+=", w)]
+    return re.sub(r"\b\d+\b", "N", " ".join(words[:3]))
+
+
+def error_signature(output: str) -> str:
+    for line in output.splitlines():
+        s = line.strip()
+        if s and not s.lower().startswith("exit code"):
+            return re.sub(r"\b\d+\b", "N", s)[:80]
+    return ""
+
+
+def _similar(a: ToolCall, b: ToolCall) -> bool:
+    ca, cb = str(a.input.get("command", "")), str(b.input.get("command", ""))
+    if bash_signature(ca) == bash_signature(cb):
+        return True
+    ea, eb = error_signature(a.output), error_signature(b.output)
+    if ea and ea == eb:
+        return True
+    return SequenceMatcher(None, ca, cb).ratio() >= 0.7
+
+
+def _is_test(cmd: str) -> bool:
+    return bool(_TEST_CMD.search(cmd))
+
+
+# ---------------------------------------------------------------- classification
+
+
+_ADVICE: dict[str, str] = {
+    "bash_retry": ("Stop re-running `{sig}`: it failed {n} times in a row the same way. Read the whole error "
+                   "once, write down one hypothesis, test it with a single targeted command (one test, `-x`), "
+                   "and change the approach rather than the same line. If two hypotheses fail, ask the user."),
+    "repeated_read": ("`{sig}` was read {n} times without being changed. Note what you need from it once, or "
+                      "grep for the symbol instead of re-reading the file."),
+    "edit_rollback": ("An edit to `{sig}` was undone {n_after} call(s) later. Decide between the two versions "
+                      "before editing again, and say why the first change was wrong."),
+}
+
+
+def classify(traj: Trajectory) -> list[Loop]:
+    """Label every call in place and return the loops found."""
+    calls = traj.calls
+    loops: list[Loop] = []
+
+    def add_loop(kind: LoopKind, sig: str, idx: list[int], trip: int, **fmt) -> None:
+        lid = len(loops)
+        for i in idx:
+            calls[i].category, calls[i].label, calls[i].loop_id = "waste", kind, lid
+        waste = sum(calls[i].cost_usd for i in idx)
+        avoid = sum(calls[i].cost_usd for i in idx if i > trip)
+        loops.append(Loop(id=lid, kind=kind, signature=sig, call_indices=idx, trip_index=trip,
+                          waste_usd=waste, avoidable_usd=avoid,
+                          advice=_ADVICE[kind].format(sig=sig, n=len(idx), **fmt)))
+
+    # positive evidence first; loop detection overrides it below
+    for c in calls:
+        if c.is_error:
+            c.label = "unresolved_error"
+        elif c.name == "Bash" and _is_test(str(c.input.get("command", ""))):
+            c.label = "test_pass"
+        elif c.name in EDIT_TOOLS and c.has_result:
+            c.label = "clean_write" if c.name == "Write" else "clean_edit"
+    # an error later followed by a success of the same tool is resolved
+    later_success: set[str] = set()
+    for c in reversed(calls):
+        if c.is_error and c.name in later_success:
+            c.label = "resolved_error"
+        elif not c.is_error and c.has_result:
+            later_success.add(c.name)
+
+    # 1. bash retry loops
+    streak: list[ToolCall] = []
+
+    def close() -> None:
+        if len(streak) >= LOOP_THRESHOLD:
+            add_loop("bash_retry", bash_signature(str(streak[0].input.get("command", ""))),
+                     [c.index for c in streak], streak[LOOP_THRESHOLD - 1].index)
+        streak.clear()
+
+    for c in calls:
+        if c.name != "Bash" or not c.has_result:
+            continue
+        if not c.is_error:
+            close()
+        elif streak and not _similar(streak[-1], c):
+            close()
+            streak.append(c)
+        else:
+            streak.append(c)
+    close()
+
+    # 2. repeated reads of an unchanged slice
+    runs: dict[tuple, list[int]] = {}
+
+    def flush(key: tuple) -> None:
+        idx = runs.pop(key, [])
+        if len(idx) >= LOOP_THRESHOLD:
+            add_loop("repeated_read", _slice_label(key), idx[1:], idx[LOOP_THRESHOLD - 1])
+
+    for c in calls:
+        path = c.input.get("file_path") or c.input.get("notebook_path")
+        if c.name in EDIT_TOOLS and path:
+            for key in [k for k in runs if k[0] == path]:
+                flush(key)
+        elif c.name == "Read" and path and not c.is_error:
+            runs.setdefault((path, c.input.get("offset"), c.input.get("limit")), []).append(c.index)
+    for key in list(runs):
+        flush(key)
+
+    # 3. edit then immediate rollback
+    for c in calls:
+        if c.loop_id is not None or c.is_error:
+            continue
+        undo = _rollback_of(c, calls)
+        if undo is not None:
+            add_loop("edit_rollback", str(c.input.get("file_path", "?")), [c.index, undo], undo,
+                     n_after=undo - c.index)
+    loops.sort(key=lambda lp: lp.trip_index)
+    return loops
+
+
+def _slice_label(key: tuple) -> str:
+    path, off, lim = key
+    if off is None and lim is None:
+        return str(path)
+    start = int(off or 1)
+    return f"{path}:{start}-{start + int(lim) - 1}" if lim else f"{path}:{start}-"
+
+
+def _rollback_of(c: ToolCall, calls: list[ToolCall]) -> int | None:
+    path = c.input.get("file_path")
+    if c.name not in ("Edit", "Write") or not path:
+        return None
+    original = c.result_meta.get("originalFile")
+    for d in calls[c.index + 1: c.index + 1 + ROLLBACK_WINDOW]:
+        if d.is_error or d.loop_id is not None:
+            continue
+        if d.name == "Edit" and d.input.get("file_path") == path and c.name == "Edit":
+            if (d.input.get("old_string"), d.input.get("new_string")) == (
+                    c.input.get("new_string"), c.input.get("old_string")):
+                return d.index
+        if d.name == "Write" and d.input.get("file_path") == path and original is not None:
+            if d.input.get("content") == original:
+                return d.index
+        if d.name == "Bash":
+            m = _GIT_RESTORE.search(str(d.input.get("command", "")))
+            if m and (path.endswith(m.group(2)) or m.group(2) in (".", path)):
+                return d.index
+    return None
+
+
+# ---------------------------------------------------------------- report
+
+
+def build_report(traj: Trajectory, window_minutes: int | None = None) -> LedgerReport:
+    loops = classify(traj)
+    calls, turns = traj.calls, traj.turns
+    stamps = [t.timestamp for t in turns if t.timestamp] + [c.timestamp for c in calls if c.timestamp]
+    end = max(stamps) if stamps else None
+    if window_minutes and end is not None:
+        cutoff = end - timedelta(minutes=window_minutes)
+        turns = [t for t in turns if t.timestamp is None or t.timestamp >= cutoff]
+        keep = {t.id for t in turns}
+        calls = [c for c in calls if c.turn_id in keep]
+        loops = [lp for lp in loops if any(i in {c.index for c in calls} for i in lp.call_indices)]
+
+    total = sum(t.cost_usd or 0.0 for t in turns)
+    waste = sum(c.cost_usd for c in calls if c.category == "waste")
+    verified = sum(c.cost_usd for c in calls if c.category == "useful" and c.label in
+                   ("test_pass", "clean_edit", "clean_write", "resolved_error"))
+    respond = sum(t.cost_usd or 0.0 for t in turns if not t.tool_ids)
+    useful = total - waste
+    t_stamps = [t.timestamp for t in turns if t.timestamp]
+    start = min(t_stamps) if t_stamps else None
+    hours = max(((max(t_stamps) - start).total_seconds() / 3600) if t_stamps else 0.0, 1 / 60)
+    models = sorted({t.model for t in turns if t.model})
+    unpriced = sorted({t.model for t in turns if t.model and t.cost_usd is None})
+    origins = sorted({f"{p.origin}:{p.source}@{p.read_at}" for m in models if (p := lookup(m))})
+    return LedgerReport(
+        session_id=traj.session_id, path=traj.path, window_minutes=window_minutes,
+        started_at=start, ended_at=end, models=models, unpriced_models=unpriced, price_origin=origins,
+        turns=len(turns), tool_calls=len(calls),
+        total_spend_usd=round(total, 6), useful_spend_usd=round(useful, 6),
+        verified_useful_spend_usd=round(verified, 6), wasted_spend_usd=round(waste, 6),
+        respond_spend_usd=round(respond, 6),
+        efficiency_ratio=round(useful / total, 4) if total > 0 else 1.0,
+        burn_rate_usd_per_hour=round(total / hours, 4) if total else 0.0,
+        avoidable_spend_usd=round(sum(c.cost_usd for c in calls if c.category == "waste"
+                                      and loops and c.index > loops[0].trip_index), 6),
+        first_trip_index=loops[0].trip_index if loops else None,
+        loops=loops, calls=calls, skipped_lines=traj.skipped_lines,
+        claude_code_reported_cost_usd=traj.claude_code_reported_cost_usd,
+    )
+
+
+def audit_file(path: str | Path, window_minutes: int | None = None) -> LedgerReport:
+    return build_report(parse_transcript(path), window_minutes)
