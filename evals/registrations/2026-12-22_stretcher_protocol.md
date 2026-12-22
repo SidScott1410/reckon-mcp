@@ -126,8 +126,8 @@ runner stops at **$60** and reports the test as incomplete.
 
 ## Code lock
 
-Second lock, 2026-12-22, after amendments 2 to 6 and before any paid run. It replaces the first one, which is in git
-history (commit `6a02824`). Full hashes are in [2026-12-22_stretcher_lock.json](2026-12-22_stretcher_lock.json).
+Third lock, 2026-12-22, after amendments 2 to 7 and before any paid run. The first two are in git history (commits
+`6a02824` and `3cae9dd`). The tasks are the same as in the second. Full hashes are in [2026-12-22_stretcher_lock.json](2026-12-22_stretcher_lock.json).
 `stretcher_ab.py run` refuses to start if any file, a task's content or the Claude Code version differs.
 
 | File | sha256 starts |
@@ -142,12 +142,12 @@ history (commit `6a02824`). Full hashes are in [2026-12-22_stretcher_lock.json](
 | `src/reckon_mcp/pricing.py` | `03806bf75f28` |
 | `src/reckon_mcp/router.py` | `05e8c4cc818f` |
 | `src/reckon_mcp/routing.py` | `22c8b327bf57` |
-| `src/reckon_mcp/server.py` | `c86da669a019` |
+| `src/reckon_mcp/server.py` | `fff9b0360844` |
 | `src/reckon_mcp/shadow.py` | `d50baa9a3b74` |
-| `src/reckon_mcp/stretcher.py` | `d8b1ea2bb976` |
+| `src/reckon_mcp/stretcher.py` | `3d8d42709569` |
 | `src/reckon_mcp/synthetic.py` | `eaadaf0de556` |
 | `src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md` | `ba6046d4b681` |
-| `evals/stretcher_ab.py` | `1ed2f2e495ea` |
+| `evals/stretcher_ab.py` | `a36b6e4724aa` |
 | `evals/swe_gate.py` | `06c459c9d453` |
 | `evals/plateau_miner.py` | `3cbd2c94c7a0` |
 | `evals/registrations/2026-12-22_stretcher_tasks.json` | `74f9eb7a19d9` |
