@@ -56,6 +56,7 @@ BLOCKED = "STRETCH_BLOCKED:"
 BASELINE = MODEL["opus"]
 WORKER_ENV = "RECKON_STRETCH_WORKER"
 CHECK_TIMEOUT_S = 600
+GRACE_S = 5.0  # for a process group to end by itself before it's killed
 MAX_UNTRACKED_MB = 50
 DIFF_CHARS = 20_000
 
@@ -336,8 +337,11 @@ _LIVE: set[subprocess.Popen] = set()  # started here and still running
 
 def stop_all() -> None:
     """For when this process is going away: a worker must not go on editing and spending without its watcher."""
-    for p in list(_LIVE):
-        _kill_group(p)
+    live = list(_LIVE)
+    for p in live:
+        _signal_group(p, signal.SIGTERM)  # a worker ends its own commands, which run in groups of their own
+    for p in live:
+        _end_group(p)
 
 
 atexit.register(stop_all)
@@ -418,8 +422,9 @@ def run_worker(prompt: str, cwd: Path, model: str, limits: Limits, *, allowed: l
             done.set()
             if proc.poll() is None:
                 _stop(proc)
-            _kill_group(proc)  # anything it left running in the background
+            _end_group(proc)  # anything it left running in the background
             _LIVE.discard(proc)
+            proc.stdout.close()  # type: ignore[union-attr]
         err.seek(0)
         stderr = err.read()[-600:]
     run.wall_s = round(time.monotonic() - t0, 1)
@@ -444,14 +449,31 @@ def _stop(proc: subprocess.Popen) -> None:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         pass
-    _kill_group(proc)
+    _end_group(proc)
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> bool:
+    try:
+        os.killpg(proc.pid, sig)
+        return True
+    except (ProcessLookupError, PermissionError):  # macOS says "permission" for a group of finished processes
+        return False
+
+
+def _end_group(proc: subprocess.Popen, grace: float = GRACE_S) -> None:
+    """Ask first: an MCP server in the group may have a worker of its own to stop. Then kill."""
+    end = time.monotonic() + grace
+    alive = _signal_group(proc, signal.SIGTERM)
+    while alive and time.monotonic() < end:
+        time.sleep(0.05)
+        proc.poll()
+        alive = _signal_group(proc, 0)
+    if alive:
+        _kill_group(proc)
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+    _signal_group(proc, signal.SIGKILL)
 
 
 def _account(run: WorkerRun, result: dict, watcher: Watcher | None) -> None:
@@ -713,6 +735,9 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise StretchError("a worker is already running in this checkout; wait for it to finish") from None
+        cap = float(os.environ.get("RECKON_STRETCH_MAX_USD") or 0)
+        if cap and totals()["worker_usd"] >= cap:
+            raise StretchError(f"workers have already spent RECKON_STRETCH_MAX_USD (${cap:g}) in total")
         _record(sid, parent, d, model, baseline)
         try:
             check = (lambda: command_check(argv, cwd, cancel=cancel)) if argv else None

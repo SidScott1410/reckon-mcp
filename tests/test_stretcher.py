@@ -314,3 +314,12 @@ def test_money_spent_before_an_error_is_still_counted(repo, plan, tmp_path, monk
         stretch(TASK, repo, VERIFY, parent="me")
     t = stretcher.totals("me")
     assert t["handed_back"] == 1 and t["worker_usd"] > 0 and t["est_saved_usd"] == -t["worker_usd"]
+
+
+def test_a_total_spending_limit_refuses_the_next_worker(repo, plan, monkeypatch):
+    monkeypatch.setenv("RECKON_STRETCH_MAX_USD", "0.003")
+    plan({"say": "One."}, {"say": "Two."})  # $0.004
+    assert stretch(TASK, repo, VERIFY)["status"] == "escalated"
+    with pytest.raises(StretchError, match="already spent"):
+        stretch(TASK, repo, VERIFY)
+    assert stretcher.totals()["delegated"] == 1

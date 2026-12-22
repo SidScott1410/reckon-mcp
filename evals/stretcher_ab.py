@@ -3,28 +3,34 @@
     python evals/stretcher_ab.py validate TASKS.json MIRRORS VALID.json     free: gold patches only, no model
     python evals/stretcher_ab.py lock TASKS.json VALID.json                 free: writes the code lock
     python evals/stretcher_ab.py run TASKS.json MIRRORS OUT.jsonl --paid    30 tasks x 2 arms, then the probe
+    python evals/stretcher_ab.py status OUT.jsonl                           faults and total spend, no results
     python evals/stretcher_ab.py report OUT.jsonl                           only once every run is in
 
 TASKS.json holds the SWE-bench rows for the ids in 2026-12-22_stretcher_tasks.json. `run` refuses to start if any
-locked file, a task's content or the Claude Code version differs from the lock. After a pause, the same command
-carries on. While it runs it prints progress and total spend, never results. OUT.jsonl holds counts and outcomes;
-transcript paths and free text go to OUT.private.jsonl, which stays on this machine.
+locked file, a task's content or the Claude Code version differs from the lock. `--stop-after N` pauses after N runs.
+After a pause, Ctrl-C or a crash, the same command carries on. While it runs it prints progress and total spend,
+never results. OUT.jsonl holds counts and outcomes; transcript paths and free text go to OUT.private.jsonl, which
+stays on this machine.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import random
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from math import comb
 from pathlib import Path
@@ -35,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import swe_gate as gate  # noqa: E402
 
 from reckon_mcp import stretcher  # noqa: E402
+from reckon_mcp.ledger import default_transcript_dir, parse_transcript  # noqa: E402
 from reckon_mcp.router import MODEL, classify_task_tier  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -52,11 +59,16 @@ OPUS = MODEL["opus"]
 LIMITS = {"haiku": stretcher.Limits(100, 2.0, 3600), "sonnet": stretcher.Limits(100, 4.0, 3600),
           "opus": stretcher.Limits(100, 6.0, 3600)}
 PRODUCT = stretcher.Limits()  # what stretch_delegate uses; the caps above are the gates'
-WORST = {"arm_a_opus": 6.0, "arm_b_stretcher": 10.0, "probe": 8.0}  # the most one run can cost under its caps
+PROBE_WORKERS_USD = 1.5  # no new worker once this is spent, so at most $0.50 more
+# The most one run can cost: its caps, plus what one last reply may add ($1.50 on Opus, $0.75 on a cheaper model),
+# since Claude Code compares its spend with the cap only after a reply.
+WORST = {"arm_a_opus": 6 + 1.5, "arm_b_stretcher": 4 + 0.75 + 6 + 1.5,
+         "probe": 6 + 1.5 + PROBE_WORKERS_USD + 0.5 + 0.75}
 BUDGET = 60.0
 WORKERS = 4
 MAX_DROPPED = 3
 ARMS = ("arm_a_opus", "arm_b_stretcher")
+STOP = threading.Event()  # set by Ctrl-C or a terminate signal
 
 
 # ---- validate ---------------------------------------------------------------------------------------
@@ -172,13 +184,29 @@ class HarnessError(RuntimeError):
         self.cost, self.from_claude = cost, from_claude
 
 
-class Paused(RuntimeError):
-    """A usage limit, billing or sign-in problem: every other run would fail too, so none should be started."""
-
-
+# A usage limit, billing or sign-in problem: every other run would fail too, so none should be started.
 ACCOUNT = re.compile(r"(?:usage|session|weekly|5-hour|rate|spend\w*|opus) limit|limit reached|hit your .{0,20}limit"
                      r"|credit balance|billing|invalid api key|authenticat\w+|/login"
                      r"|not logged in|\b(?:401|403|429)\b", re.I)
+
+
+class Interrupted(RuntimeError):
+    """The runner was told to stop while this run was going."""
+
+
+def spent(box: Path, since: float) -> float:
+    """What every session started in this folder has cost since then, priced from the transcripts. For runs that can't
+    report it themselves: Claude Code writes each reply to disk as it arrives."""
+    folder = default_transcript_dir() / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(box))
+    total = 0.0
+    for p in folder.glob("**/*.jsonl"):
+        if p.stat().st_mtime >= since:
+            total += sum(t.cost_usd or 0.0 for t in parse_transcript(p).turns)
+    return total
+
+
+def box_of(arm: str, iid: str) -> Path:
+    return gate.ROOT / f"ab-{arm}-{iid}"
 
 
 def tokens(runs: list[stretcher.WorkerRun]) -> dict[str, dict[str, int]]:
@@ -208,7 +236,7 @@ def box_env(box: Path) -> dict:
 def opus(prompt: str, box: Path, extra: list[str] | None = None, allowed: list[str] | None = None,
          env: dict | None = None) -> stretcher.WorkerRun:
     return stretcher.run_worker(prompt, box, OPUS, LIMITS["opus"], allowed=allowed or gate.ALLOWED,
-                                denied=gate.DENIED, env={**box_env(box), **(env or {})},
+                                denied=gate.DENIED, env={**box_env(box), **(env or {})}, cancel=STOP,
                                 extra_args=["--strict-mcp-config", *(extra or [])])
 
 
@@ -232,12 +260,14 @@ def run_b(task: dict, box: Path) -> tuple[list[stretcher.WorkerRun], dict]:
             return False, ""
 
     a = stretcher.attempt(text, box, d.model, LIMITS[d.tier], check, allowed=gate.ALLOWED, denied=gate.DENIED,
-                          env=box_env(box))
+                          env=box_env(box), cancel=STOP)
     info |= {"worker_usd": a.run.cost_usd, "worker_turns": a.run.turns, "worker_wall_s": a.run.wall_s,
              "est_baseline_usd": round(stretcher.estimate(a.run, OPUS), 6),
              "est_uncorrected_usd": round(a.run.priced_at(OPUS), 6),
              "over_product_caps": a.run.turns > PRODUCT.turns or a.run.cost_usd > PRODUCT.usd
              or a.run.wall_s > PRODUCT.wall_s}
+    if STOP.is_set():
+        raise Interrupted
     if a.reason == "worker_error" or broken:
         raise HarnessError(a.detail if not broken else f"the check: {broken[0]}", a.run.cost_usd,
                            from_claude=not broken)
@@ -254,7 +284,8 @@ def run_probe(task: dict, box: Path) -> tuple[list[stretcher.WorkerRun], dict]:
     state.mkdir(parents=True)
     exe = shutil.which("reckon-mcp", path=str(Path(sys.executable).parent))
     config = {"mcpServers": {"reckon": {"command": exe, "env": {"RECKON_STATE_DIR": str(state),
-                                                                "RECKON_PRICES": "builtin"}}}}
+                                                                "RECKON_PRICES": "builtin",
+                                                                "RECKON_STRETCH_MAX_USD": f"{PROBE_WORKERS_USD}"}}}}
     skill = (REPO / "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md").read_text().split("---", 2)[2]
     parent = opus(gate.prompt(task), box, ["--mcp-config", json.dumps(config), "--append-system-prompt", skill],
                   [*gate.ALLOWED, "mcp__reckon__stretch_delegate"])
@@ -272,10 +303,12 @@ RUNNERS = {"arm_a_opus": run_a, "arm_b_stretcher": run_b, "probe": run_probe}
 
 def run_one(task: dict, stratum: str, arm: str, mirrors: Path) -> tuple[dict, dict]:
     iid = task["instance_id"]
-    box = gate.ROOT / f"ab-{arm}-{iid}"
+    box = box_of(arm, iid)
     try:
         head = gate.build(task, box, mirrors)
         runs, info = RUNNERS[arm](task, box)
+        if any(r.stop == "cancelled" for r in runs):
+            raise Interrupted
         cost = sum(r.cost_usd for r in runs) + (info["worker_usd"] if arm == "probe" else 0.0)
         if dead := next((r for r in runs if r.stop == "worker_error"), None):
             raise HarnessError(dead.detail, cost, from_claude=True)
@@ -331,60 +364,138 @@ def schedule(chosen: dict[str, list[str]]) -> list[tuple[str, str, str]]:
     return jobs + [(i, s, "probe") for name, n in PROBE.items() for i, s in first[name][:n]]
 
 
-def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, list[str]]) -> None:
-    rows = [json.loads(x) for x in out.read_text().splitlines()] if out.exists() else []
-    have = {(r["instance_id"], r["arm"]) for r in rows if r["kind"] in ("run", "dropped")}
-    failed = Counter((r["instance_id"], r["arm"]) for r in rows if r["kind"] == "harness_failure")
-    purse, lock = Purse(sum(r["cost_usd"] for r in rows)), threading.Lock()
-    jobs = [j for j in schedule(chosen) if (j[0], j[2]) not in have]
-    paused = threading.Event()
+def read_rows(out: Path) -> list[dict]:
+    """A crash can cut the last line short. That run's "started" row is still there, so skipping it loses nothing."""
+    rows = []
+    for line in out.read_text().splitlines() if out.exists() else []:
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            print("skipped a line that was cut short", flush=True)
+    return rows
+
+
+def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, list[str]],
+            stop_after: int | None = None, guard: Callable[[], object] = lambda: None) -> None:
+    """Every job that isn't in OUT yet. Each start and each end is on disk before anything else happens."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    gate.DIFFS = out.parent / "diffs"
+    owner = out.with_suffix(".lock").open("w")
+    try:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"another runner is already writing to {out}") from None
+    lock = threading.Lock()
 
     def save(row: dict, private: dict | None = None) -> None:
         with lock:
-            with out.open("a") as f:
-                f.write(json.dumps(row) + "\n")
-            if private:
-                with out.with_suffix(".private.jsonl").open("a") as f:
-                    f.write(json.dumps(private) + "\n")
+            for path, x in ((out, row), (out.with_suffix(".private.jsonl"), private)):
+                if x:
+                    cut = path.exists() and path.stat().st_size and not path.read_bytes().endswith(b"\n")
+                    with path.open("a") as f:
+                        f.write(("\n" if cut else "") + json.dumps(x) + "\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+
+    rows = read_rows(out)
+    ended = {r.get("run") for r in rows if r["kind"] != "started"}
+    for r in [r for r in rows if r["kind"] == "started" and r["run"] not in ended]:  # the last runner died here
+        row = {**r, "kind": "interrupted", "cost_usd": round(spent(box_of(r["arm"], r["instance_id"]), r["at"]), 6)}
+        save(row)
+        rows.append(row)
+        print(f"cut off last time, will run again: {r['instance_id']} {r['arm']}", flush=True)
+    have = {(r["instance_id"], r["arm"]) for r in rows if r["kind"] in ("run", "dropped")}
+    failed = Counter((r["instance_id"], r["arm"]) for r in rows if r["kind"] == "harness_failure")
+    purse = Purse(sum(r["cost_usd"] for r in rows))
+    jobs = [j for j in schedule(chosen) if (j[0], j[2]) not in have][:stop_after]
+    paused: list[str] = []
+
+    def attempt(iid: str, stratum: str, arm: str) -> tuple[bool, float]:
+        """(try it again, what it cost)"""
+        base = {"run": uuid.uuid4().hex, "instance_id": iid, "stratum": stratum, "arm": arm}
+        t0 = time.time()
+        save({"kind": "started", **base, "at": t0, "cost_usd": 0.0})
+        try:
+            row, private = run_one(tasks[iid], stratum, arm, mirrors)
+            save({**row, **base}, {**private, "run": base["run"]})
+            print(f"done: {iid} {arm}", flush=True)
+            return False, row["cost_usd"]
+        except Exception as exc:  # noqa: BLE001
+            cost = round(max(getattr(exc, "cost", 0.0), spent(box_of(arm, iid), t0)), 6)
+            note = {**base, "error": f"{type(exc).__name__}: {exc}"[:600]}
+            if STOP.is_set():
+                save({"kind": "interrupted", **base, "cost_usd": cost}, note)
+                print(f"stopped: {iid} {arm}", flush=True)
+                return False, cost
+            if isinstance(exc, HarnessError) and exc.from_claude and ACCOUNT.search(str(exc)):
+                paused.append(f"an account limit or sign-in problem: {str(exc)[:200]}")
+                save({"kind": "paused", **base, "cost_usd": cost}, note)
+                return False, cost
+            failed[iid, arm] += 1
+            save({"kind": "harness_failure", **base, "cost_usd": cost}, note)
+            print(f"harness failure {failed[iid, arm]}: {iid} {arm}", flush=True)
+            if failed[iid, arm] >= 2:
+                save({"kind": "dropped", **base, "cost_usd": 0.0})
+            return failed[iid, arm] < 2, cost
 
     def job(j: tuple[str, str, str]) -> None:
         iid, stratum, arm = j
-        while True:
-            if paused.is_set():
-                return
+        again = True
+        while again:
             if not purse.take(WORST[arm]):
                 print(f"budget: {iid} {arm} not started", flush=True)
                 return
             cost = 0.0
             try:
-                row, private = run_one(tasks[iid], stratum, arm, mirrors)
-                cost = row["cost_usd"]
-                save(row, private)
-                print(f"done: {iid} {arm}", flush=True)
-                return
-            except Exception as exc:  # noqa: BLE001
-                cost = getattr(exc, "cost", 0.0)
-                base = {"instance_id": iid, "stratum": stratum, "arm": arm}
-                if isinstance(exc, HarnessError) and exc.from_claude and ACCOUNT.search(str(exc)):
-                    paused.set()
-                    save({"kind": "paused", **base, "cost_usd": cost}, {**base, "error": str(exc)[:600]})
-                    print(f"paused at {iid} {arm}, an account limit or sign-in problem: {str(exc)[:200]}", flush=True)
+                if paused or STOP.is_set():
                     return
-                failed[iid, arm] += 1
-                again = failed[iid, arm] < 2
-                save({"kind": "harness_failure", **base, "cost_usd": cost}, {**base, "error": str(exc)[:600]})
-                print(f"harness failure {failed[iid, arm]}: {iid} {arm}", flush=True)
-                if not again:
-                    save({"kind": "dropped", **base, "cost_usd": 0.0})
+                try:
+                    guard()
+                except SystemExit as exc:
+                    paused.append(str(exc))
                     return
+                again, cost = attempt(iid, stratum, arm)
             finally:
                 purse.settle(WORST[arm], cost)
                 print(f"spent so far, all runs: ${purse.spent:.2f}", flush=True)
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(job, jobs))
-    if paused.is_set():
-        raise Paused("stopped early. Run the same command again to carry on; finished runs are kept.")
+    owner.close()
+    if STOP.is_set() or paused:
+        raise SystemExit(f"PAUSED: {paused[0] if paused else 'stopped by hand'}. ${purse.spent:.2f} spent. The same "
+                         "command carries on; finished runs are kept.")
+    print(f"finished {'this part' if stop_after else 'every run that fits the budget'}. ${purse.spent:.2f} spent.")
+
+
+def on_signal(_signum: int, _frame: object) -> None:
+    if STOP.is_set():
+        stretcher.stop_all()
+        os._exit(130)
+    STOP.set()
+    print("stopping every agent; again to quit at once", flush=True)
+
+
+def status(rows: list[dict]) -> dict:
+    """What can be looked at while the test is going: faults and total spend. Nothing by arm, no pass counts."""
+    runs = [r for r in rows if r["kind"] == "run"]
+    ended = {r["run"] for r in rows if r["kind"] != "started"}
+    known = set(MODEL.values())
+    odd = []
+    for r in runs:
+        used = [k for k in r["tokens"] if k != "<synthetic>"]
+        why = [w for w, bad in (
+            ("cost nothing", r["cost_usd"] <= 0), ("no tokens recorded", not used),
+            ("a session with no turns", 0 in r["turns"]), ("another model answered", bool(set(used) - known)),
+            ("cost over its caps", r["cost_usd"] > WORST[r["arm"]]), ("cost over $3", r["cost_usd"] > 3),
+            ("took over 45 minutes", r["wall_s"] > 2700), ("edited the tests", r["test_edits"])) if bad]
+        if why:
+            odd.append(f"{r['instance_id']}: {', '.join(why)}")
+    return {"runs_done": len(runs), "of": 2 * sum(STRATA.values()) + sum(PROBE.values()),
+            "total_usd": round(sum(r["cost_usd"] for r in rows), 2), "budget_usd": BUDGET,
+            "going_or_cut_off": sum(r["kind"] == "started" and r["run"] not in ended for r in rows),
+            **{k: sum(r["kind"] == k for r in rows) for k in ("harness_failure", "dropped", "paused", "interrupted")},
+            "every_run_so_far_failed": bool(runs) and not any(r["green"] for r in runs), "look_at": odd}
 
 
 # ---- report -----------------------------------------------------------------------------------------
@@ -459,10 +570,19 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
 
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--paid"]
-    mode = args[0]
-    if mode == "report":
-        print(json.dumps(report([json.loads(x) for x in Path(args[1]).read_text().splitlines()]), indent=1))
+    stop_after = None
+    if "--stop-after" in args:
+        k = args.index("--stop-after")
+        stop_after = int(args[k + 1])
+        del args[k:k + 2]
+        if stop_after < 1:
+            raise SystemExit("--stop-after needs a number above 0")
+    mode = args[0] if args else ""
+    if mode in ("report", "status"):
+        print(json.dumps((report if mode == "report" else status)(read_rows(Path(args[1]))), indent=1))
         return 0
+    if mode not in ("validate", "lock", "run"):
+        raise SystemExit(__doc__)
     tasks = {t["instance_id"]: t for t in json.loads(Path(args[1]).read_text())}
     if mode == "lock":
         LOCK.write_text(json.dumps(make_lock(Path(args[2]), tasks), indent=1) + "\n")
@@ -471,12 +591,14 @@ def main() -> int:
     if mode == "validate":
         validate(tasks, Path(args[2]), Path(args[3]))
         return 0
-    if mode == "run":
-        if "--paid" not in sys.argv:
-            raise SystemExit("this spends real money (about $25-35, at most $60). Add --paid to go ahead.")
-        run_all(tasks, Path(args[2]), Path(args[3]), check_lock(tasks)["tasks"])
-        return 0
-    raise SystemExit(__doc__)
+    if "--paid" not in sys.argv:
+        raise SystemExit("this uses real money or plan limits (about $25-45 at list prices, at most $60). Add --paid "
+                         "to go ahead.")
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, on_signal)
+    run_all(tasks, Path(args[2]), Path(args[3]).resolve(), check_lock(tasks)["tasks"], stop_after,
+            lambda: check_lock(tasks))
+    return 0
 
 
 if __name__ == "__main__":

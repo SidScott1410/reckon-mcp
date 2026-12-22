@@ -3,11 +3,14 @@
 test_stretcher.py uses a stand-in for `claude`, which only shows that we read what we wrote. These show that the
 installed Claude Code reports caps, permissions and token counts the way the Stretcher expects. Skipped without it.
 """
+import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from fake_api import FakeApi, Step
@@ -119,3 +122,60 @@ def test_a_growing_prompt_is_handed_back_before_the_surcharge(api, repo):
     assert (r["status"], r["reason"]) == ("escalated", "context_cap")
     # The next request can already be on its way when the worker is stopped. That's why the line is at 85,000.
     assert len(api.seen) <= 3 and r["worker_usd"] < 0.03  # nothing billed at the long-prompt price
+
+
+def table():
+    ps = subprocess.run(["ps", "-axo", "pid=,ppid=,stat=,command="], capture_output=True, text=True).stdout
+    rows = [x.split(None, 3) for x in ps.splitlines()]
+    return {int(r[0]): (int(r[1]), r[3]) for r in rows if len(r) == 4 and "Z" not in r[2]}
+
+
+def below(root):
+    """Every process started, directly or not, by this one."""
+    t, found = table(), {root}
+    while new := {p for p, (parent, _) in t.items() if parent in found} - found:
+        found |= new
+    return {p: t[p][1] for p in found - {root} if p in t}
+
+
+@pytest.mark.parametrize("arms,sig,n_agents", [("arm_a_opus,arm_b_stretcher", signal.SIGINT, 2),
+                                               ("probe", signal.SIGTERM, 2)])
+def test_stopping_the_ab_stops_every_agent_and_a_restart_counts_the_money(api, tmp_path, arms, sig, n_agents):
+    slow = Step(("Bash", {"command": "python -m pytest -q test_slow.py", "timeout": 100_000}), output=20_000)
+    delegate = Step(("mcp__reckon__stretch_delegate", {"task": "test_a.py::test_x fails. Fix MARKER-7731.",
+                                                       "verify_command": "pytest -q test_a.py"}), output=20_000)
+
+    class Script(list):  # a probe's parent delegates; its worker, like the other arms, sits in a slow test
+        def __getitem__(self, k):
+            parent = "MARKER-7731" not in json.dumps(api.seen[-1]["messages"][0])
+            return delegate if arms == "probe" and parent else slow
+
+    api.steps = Script([None])
+    cmd = [sys.executable, str(Path(__file__).with_name("ab_child.py")), str(tmp_path), arms]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    end, slow_tests = time.monotonic() + 40, 1 if arms == "probe" else 2
+    while time.monotonic() < end:
+        started = below(p.pid)
+        if sum("pytest" in c and "test_slow" in c and "--session-id" not in c and "/bin/zsh" not in c
+               and "/bin/bash" not in c for c in started.values()) >= slow_tests:
+            break
+        time.sleep(0.2)
+    assert sum("--session-id" in c for c in started.values()) >= n_agents, started
+    p.send_signal(sig)
+    out, _ = p.communicate(timeout=40)
+    assert p.returncode == 1 and "PAUSED: stopped by hand" in out, out
+    end = time.monotonic() + 5
+    while (left := {q: c for q, (_, c) in table().items() if q in started}) and time.monotonic() < end:
+        time.sleep(0.1)
+    assert not left
+    rows = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text().splitlines()]
+    n = len(arms.split(","))
+    assert [r["kind"] for r in rows] == ["started"] * n + ["interrupted"] * n
+    lost = sum(r["cost_usd"] for r in rows)
+    assert lost > 0.4  # one Opus reply of 20,000 tokens
+    api.steps = ["Done."]
+    again = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert again.returncode == 0, again.stdout + again.stderr
+    rows = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text().splitlines()]
+    assert sum(r["kind"] == "run" for r in rows) == n
+    assert float(again.stdout.rsplit("$", 1)[1].split()[0]) >= round(lost, 2)

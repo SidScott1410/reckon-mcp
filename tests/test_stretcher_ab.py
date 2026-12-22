@@ -125,42 +125,178 @@ def test_the_lock_covers_every_module_and_the_task_rows(monkeypatch, tmp_path):
         ab.check_lock(tasks)
 
 
+def fake_env(box):
+    exe = box / ".venv/bin/python"
+    exe.parent.mkdir(parents=True)
+    exe.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')  # not a link: that would lose this venv's packages
+    exe.chmod(0o755)
+
+
 def test_a_hanging_test_run_counts_as_failed_and_is_killed(monkeypatch, tmp_path):
-    (tmp_path / ".venv/bin").mkdir(parents=True)
-    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
+    fake_env(tmp_path)
     (tmp_path / "test_a.py").write_text("import time\n\n\ndef test_x():\n    time.sleep(60)\n")
     monkeypatch.setattr(ab.gate, "TEST_TIMEOUT_S", 2)
     monkeypatch.setattr(ab.gate, "TMP", tmp_path / "tmp")
     t0 = time.monotonic()
-    assert ab.gate.statuses(TASK, tmp_path) == {"test_a.py::test_x": False} and time.monotonic() - t0 < 10
+    assert ab.gate.statuses(TASK, tmp_path) == {"test_a.py::test_x": False} and 2 <= time.monotonic() - t0 < 10
     assert ab.named_check(TASK, tmp_path)[0] is False
 
 
-def play(monkeypatch, tmp_path, run_one):
-    monkeypatch.setattr(ab, "run_one", run_one)
+@pytest.fixture
+def play(monkeypatch, tmp_path):
+    """Runs the two tasks s1 and s2 through run_all with a stand-in for run_one. Returns the rows on disk."""
     monkeypatch.setattr(ab, "WORKERS", 1)
-    chosen = {"single_file": ["s1", "s2"], "multi_file": [], "hard": []}
+    monkeypatch.setattr(ab, "STOP", threading.Event())
+    monkeypatch.setattr(ab.gate, "DIFFS", tmp_path)
+    monkeypatch.setattr(ab.gate, "ROOT", tmp_path / "box")
     out = tmp_path / "out.jsonl"
-    try:
-        ab.run_all(dict.fromkeys(["s1", "s2"], TASK), tmp_path, out, chosen)
-    finally:
-        kinds = [ab.json.loads(x)["kind"] for x in out.read_text().splitlines()]
-        out.unlink()
-        play.kinds = kinds
-    return kinds
+
+    def go(run_one, paused=None, **kw):
+        monkeypatch.setattr(ab, "run_one", run_one)
+        chosen = {"single_file": ["s1", "s2"], "multi_file": [], "hard": []}
+        if paused:
+            with pytest.raises(SystemExit, match=paused):
+                ab.run_all(dict.fromkeys(["s1", "s2"], TASK), tmp_path, out, chosen, **kw)
+        else:
+            ab.run_all(dict.fromkeys(["s1", "s2"], TASK), tmp_path, out, chosen, **kw)
+        return ab.read_rows(out)
+
+    go.out = out
+    return go
 
 
-def test_an_account_limit_pauses_the_runner_and_drops_nothing(monkeypatch, tmp_path):
+def fine(task, stratum, arm, mirrors):
+    return {"kind": "run", "cost_usd": 0.5, "green": True, "tokens": {"claude-opus-5-6": {}}, "turns": [3],
+            "wall_s": 9, "test_edits": False}, {}
+
+
+def spend(arm, iid):
+    """A transcript in the place Claude Code would write it for that sandbox."""
+    from reckon_mcp.synthetic import clean_feature
+
+    name = ab.re.sub(r"[^A-Za-z0-9]", "-", ab.os.path.realpath(ab.box_of(arm, iid)))
+    s = clean_feature()
+    s.write(ab.default_transcript_dir() / name / "x.jsonl")
+    return sum(t.cost_usd for t in ab.parse_transcript(ab.default_transcript_dir() / name / "x.jsonl").turns)
+
+
+def kinds(rows, but=("started",)):
+    return [r["kind"] for r in rows if r["kind"] not in but]
+
+
+def test_an_account_limit_pauses_the_runner_and_drops_nothing(play):
     def limit(*a):
         raise ab.HarnessError("You've hit your session limit · resets 3pm", 0.1, from_claude=True)
 
-    with pytest.raises(ab.Paused):
-        play(monkeypatch, tmp_path, limit)
-    assert play.kinds == ["paused"]
+    assert kinds(play(limit, paused="PAUSED: an account limit")) == ["paused"]
+    assert kinds(play(fine)) == ["paused"] + ["run"] * 6
 
 
-def test_other_faults_are_retried_once_then_dropped(monkeypatch, tmp_path):
+def test_other_faults_are_retried_once_then_dropped(play):
     def fault(*a):
         raise ab.HarnessError("grading: authentication module broke", 0.1)
 
-    assert play(monkeypatch, tmp_path, fault) == ["harness_failure", "harness_failure", "dropped"] * 6
+    assert kinds(play(fault)) == ["harness_failure", "harness_failure", "dropped"] * 6
+
+
+def test_money_spent_before_an_unexpected_error_is_counted(play):
+    def broken(task, stratum, arm, mirrors):
+        broken.cost = spend(arm, "s1" if not broken.cost else "s2")
+        raise ValueError("something else")
+
+    broken.cost = 0.0
+    rows = play(broken, stop_after=1)
+    first = next(r for r in rows if r["kind"] == "harness_failure")
+    paid = [r["cost_usd"] for r in rows if r["kind"] == "harness_failure"]
+    assert broken.cost > 0 and first["cost_usd"] in (0.0, pytest.approx(broken.cost, abs=1e-5)) and sum(paid) > 0
+
+
+def test_a_crash_is_priced_and_run_again(play, capsys):
+    iid, stratum, arm = ab.schedule({"single_file": ["s1", "s2"], "multi_file": [], "hard": []})[0]
+    start = {"kind": "started", "run": "r0", "instance_id": iid, "stratum": stratum, "arm": arm, "cost_usd": 0.0}
+    play.out.write_text(ab.json.dumps({**start, "at": time.time() - 5}) + '\n{"kind": "run", "run": "r0", "inst')
+    lost = spend(arm, iid)
+    rows = play(fine)
+    assert "skipped a line that was cut short" in capsys.readouterr().out
+    assert kinds(rows) == ["interrupted"] + ["run"] * 6
+    assert lost > 0 and sum(r["cost_usd"] for r in rows) == pytest.approx(lost + 3.0, abs=1e-5)
+    assert kinds(play(fine)) == kinds(rows)  # nothing left to do, and the crash isn't charged twice
+
+
+def test_a_stop_by_hand_keeps_finished_runs_and_starts_nothing_more(play):
+    def stopped(*a):
+        if stopped.n:
+            ab.STOP.set()
+            raise ab.Interrupted
+        stopped.n += 1
+        return fine(*a)
+
+    stopped.n = 0
+    assert kinds(play(stopped, paused="stopped by hand")) == ["run", "interrupted"]
+
+
+def test_a_change_after_the_lock_pauses_before_the_next_start(play):
+    def guard():
+        guard.n += 1
+        if guard.n > 2:
+            raise SystemExit("not what was locked: Claude Code is 9.9")
+
+    guard.n = 0
+    assert kinds(play(fine, paused="Claude Code is 9.9", guard=guard)) == ["run", "run"]
+
+
+def test_stop_after_pauses_cleanly_and_status_shows_faults_but_no_results(play):
+    rows = play(fine, stop_after=2)
+    s = ab.status(rows)
+    assert kinds(rows) == ["run", "run"] and (s["runs_done"], s["of"], s["total_usd"]) == (2, 70, 1.0)
+    assert not s["look_at"] and not s["every_run_so_far_failed"] and s["going_or_cut_off"] == 0
+    assert not any(w in ab.json.dumps(s) for w in ("arm_", "green", "solved", "haiku", "opus"))
+    bad = {**rows[1], "cost_usd": 0.0, "tokens": {"claude-x": {}}, "green": False}
+    assert "cost nothing, another model answered" in ab.status([bad])["look_at"][0]
+    assert ab.status([bad])["every_run_so_far_failed"]
+
+
+def test_two_runners_cannot_share_a_file(play):
+    def second(*a):
+        with pytest.raises(SystemExit, match="another runner"):
+            ab.run_all({}, None, play.out, {"single_file": [], "multi_file": [], "hard": []})
+        return fine(*a)
+
+    play(second, stop_after=1)
+
+
+def test_what_is_set_aside_covers_every_cap():
+    cap = {k: v.usd for k, v in ab.LIMITS.items()}
+    assert ab.WORST["arm_a_opus"] >= cap["opus"] + 1.5
+    assert ab.WORST["arm_b_stretcher"] >= max(cap["haiku"], cap["sonnet"]) + cap["opus"] + 2.25
+    assert ab.WORST["probe"] >= cap["opus"] + ab.PROBE_WORKERS_USD + ab.PRODUCT.usd + 2.25
+
+
+def test_forced_colour_is_read_and_temp_folders_are_apart_from_the_repo(monkeypatch, tmp_path):
+    fake_env(tmp_path)
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --color=yes\n")
+    (tmp_path / "test_a.py").write_text("def test_x(tmp_path):\n    assert 'grade' in str(tmp_path)\n")
+    assert ab.gate.TMP.parts[1] not in ("tmp", "private")
+    monkeypatch.setattr(ab.gate, "TMP", tmp_path / "tmp")
+    assert ab.gate.statuses(TASK, tmp_path) == {"test_a.py::test_x": True}
+    a, b = ab.box_env(tmp_path / "a")["TMPDIR"], ab.box_env(tmp_path / "b")["TMPDIR"]
+    assert a != b and a.startswith(str(tmp_path / "tmp"))
+
+
+@pytest.mark.parametrize("faulty", [False, True])
+def test_the_total_stays_under_60_even_if_every_run_costs_the_most_it_can(monkeypatch, tmp_path, faulty):
+    def worst(task, stratum, arm, mirrors):
+        time.sleep(0.002)
+        if faulty:
+            raise ab.HarnessError("grading: broke", ab.WORST[arm])
+        return {**fine(task, stratum, arm, mirrors)[0], "cost_usd": ab.WORST[arm]}, {}
+
+    monkeypatch.setattr(ab, "run_one", worst)
+    monkeypatch.setattr(ab, "STOP", threading.Event())
+    monkeypatch.setattr(ab.gate, "DIFFS", tmp_path)
+    chosen, _ = settle()
+    tasks = dict.fromkeys([i for x in chosen.values() for i in x], TASK)
+    for _ in range(3):  # and starting it again doesn't open a new budget
+        ab.run_all(tasks, tmp_path, tmp_path / "out.jsonl", chosen)
+        total = sum(r["cost_usd"] for r in ab.read_rows(tmp_path / "out.jsonl"))
+        assert 45 < total <= ab.BUDGET == 60

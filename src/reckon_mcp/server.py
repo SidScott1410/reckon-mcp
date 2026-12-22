@@ -295,12 +295,13 @@ def heal_guardrails(heal: Annotated[_Heal, Resolve(_plan)],
 
 
 def _quit(signum: int, _frame: object) -> None:
+    signal.signal(signum, signal.SIG_IGN)  # a repeat must not cut this short
     stretcher.stop_all()
     os._exit(128 + signum)
 
 
 def main() -> None:
-    for name in ("SIGTERM", "SIGHUP"):  # Claude Code is closing: take any running worker down too
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # Claude Code is closing: take any running worker down too
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _quit)
     mcp.run()  # stdio
