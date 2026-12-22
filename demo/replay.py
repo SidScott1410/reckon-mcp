@@ -47,6 +47,20 @@ def wrap(text: str, indent: str = "    ", width: int = 104) -> str:
                          break_on_hyphens=False)
 
 
+def brief_lines(msg: str) -> str:
+    """The brief up to its git and environment sections, without blank lines and code fences; the cut is labelled."""
+    head, cut, _ = msg.partition("\nChanged so far")
+    out = []
+    for ln in head.splitlines():
+        if ln.strip() and not ln.startswith("```"):
+            heading = BOLD if ln.startswith(("Failing", "Assertions")) else ""
+            colour = YEL if ln.startswith(("Reckon", "Stop")) else heading
+            out.append(f"    {colour}{wrap(ln) if colour else ln}{RST}")
+    if cut:
+        out.append(f"    {DIM}… then the git changes and which python and pytest actually run{RST}")
+    return "\n".join(out)
+
+
 def say(text: str = "", pause: float = 0.0) -> None:
     print(text, flush=True)
     if pause:
@@ -74,7 +88,7 @@ def run_tests(s: Session, transcript: Path, state: Path) -> tuple[bool, str, str
     summary = lines[-1]
     if run.returncode == 0:
         summary = f"{next((ln for ln in lines if ln.startswith('Ran ')), '')} · {summary}"
-    s.call("Bash", {"command": f"cd {SANDBOX} && {TEST_CMD}"}, f"Exit code {run.returncode}\n{summary}",
+    s.call("Bash", {"command": f"cd {SANDBOX} && {TEST_CMD}"}, f"Exit code {run.returncode}\n" + "\n".join(lines),
            is_error=run.returncode != 0, note="Running the tests.")
     s.write(transcript)
     return run.returncode == 0, summary, hook(["post-tool-use"], {**s.payloads[-1], "transcript_path": str(transcript)},
@@ -101,7 +115,8 @@ def main() -> int:
             msg = data.get("hookSpecificOutput", {}).get("additionalContext") or data.get("reason", "")
             say(f"  {RED}{summary}{RST}")
             say(f"  {YEL}{BOLD}⚠ reckon-hook:{RST} {YEL}{data.get('systemMessage', '')}{RST}", 0.4)
-            say(f"  {YEL}{wrap('→ to Claude: ' + textwrap.shorten(msg, 170, placeholder=' …'))}{RST}", 1.6)
+            say(f"  {YEL}→ to Claude:{RST}")
+            say(brief_lines(msg), 4.0)
         else:
             say(f"  {RED}{summary}{RST}  {DIM}· reckon-hook: ok{RST}", 0.5)
 

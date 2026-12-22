@@ -6,7 +6,7 @@
 
 ![Reckon MCP Demo](assets/demo.gif)
 
-<sub>Replay in the dogfood sandbox: three failing runs trip the breaker, the audit names the loop, the fix lands and the tests pass. Tests, edits, hook and audit are real; the agent's turns are scripted at a fixed $0.07 each. Re-record with `vhs demo/demo.tape` (see [demo/README.md](demo/README.md)).</sub>
+<sub>Replay in the dogfood sandbox: three failing runs trip the breaker, Claude gets the brief with both failing assertions, the audit names the loop, the fix lands and the tests pass. Tests, edits, hook and audit are real; the agent's turns are scripted at a fixed $0.07 each. Re-record with `vhs demo/demo.tape` (see [demo/README.md](demo/README.md)).</sub>
 
 **Loop recovery without babysitting.** Two rules, run in a `PostToolUse` hook after every tool call:
 

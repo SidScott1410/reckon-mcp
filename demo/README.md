@@ -18,7 +18,7 @@ Hook state goes to `/tmp/reckon-dogfood/.reckon-state`, not to your real `~/.rec
 
 ## 2. Record the GIF
 
-`demo/replay.py` runs for about 14 seconds. It runs the sandbox's failing tests three times for real and pipes each attempt through the real `reckon-hook`, which trips on the third. Then it calls `audit_agent_trajectory`, applies the real fix to `calculator.py`, reruns the tests (they pass) and prints the Stop receipt. It resets `calculator.py` from git first, so you can run it again. **The agent's turns are scripted and priced at the synthetic $0.07004 per turn. No model runs, and the first line on screen says so.**
+`demo/replay.py` runs for about 17 seconds. It runs the sandbox's failing tests three times for real and pipes each attempt through the real `reckon-hook`, which trips on the third and prints the start of the brief Claude gets. Then it calls `audit_agent_trajectory`, applies the real fix to `calculator.py`, reruns the tests (they pass) and prints the Stop receipt. It resets `calculator.py` from git first, so you can run it again. **The agent's turns are scripted and priced at the synthetic $0.07004 per turn. No model runs, and the first line on screen says so.**
 
 ```bash
 brew install vhs
