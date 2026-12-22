@@ -16,14 +16,14 @@ jobs:
     env:
       RECKON_PRICES: builtin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
-      - name: loop-detection eval (8 sessions, deterministic)
+      - name: loop-detection eval (10 sessions, deterministic)
         run: python evals/loop_detection_eval.py
       - name: MCP server lists its tools and resource
         run: |

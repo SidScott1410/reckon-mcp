@@ -257,7 +257,13 @@ hand. Nearly all are different suites, or passing counts that rise.
 in a row that stayed at 1/2, then 2/2. The rule skips it because it ran two selected tests, not a full
 suite. The error was different after each edit, further along the call path, and the fourth edit fixed it with no
 help. By count alone it is a three-cycle plateau. By content it is progress that the pass count can't show.
-A rule that watched selected tests would have interrupted it, so this is also a likely false alarm avoided.
+The plateau rule stays quiet on it.
+
+**Correction (2026-12-22).** An earlier version of this section called that run "a likely false alarm avoided".
+That was wrong. reckon's other rule, the identical-failure breaker, reads the run as one failure repeating,
+because the failing test's name doesn't change, and would have fired at its third, fourth and fifth
+failures. It is the only one of the 80 runs where it would have. The claim "without false alarms" in this
+protocol therefore covers the plateau rule only.
 
 **What stays unseen.** 200 of 530 commands that look like test runs left no readable summary. Some were
 refused, piped through `grep`, sent to the background, or only mention a test path. A plateau inside those

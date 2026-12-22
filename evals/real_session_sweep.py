@@ -1,11 +1,14 @@
 """False-positive sweep over your own Claude Code history. Local only: nothing leaves the machine.
 
-    python evals/real_session_sweep.py [transcript_dir]       default: ~/.claude/projects
+    python evals/real_session_sweep.py [transcript_dir] [--sandboxes]    default: ~/.claude/projects
 
 For every session transcript it runs (1) the ledger, listing every loop it flags, and (2) the
 PostToolUse breaker, replaying each tool call in order with that call's real dollar cost, so the
 spend trigger is exercised too, and listing every call where it would fire. Read each flag: on a
 history with no real loops, every flag is a false positive. Exits 1 if anything was flagged.
+
+Folders under /tmp (the evals' own sandboxes and planted traps) are left out unless you pass --sandboxes,
+which sweeps only those. Each result is replayed whole, as the live hook sees it.
 
 This measures false positives only. A clean sweep says the rules don't cry wolf on your history,
 not how many real loops they catch; the eval and the tests cover that.
@@ -19,6 +22,9 @@ import tempfile
 
 os.environ.setdefault("RECKON_PRICES", "builtin")
 os.environ["RECKON_STATE_DIR"] = tempfile.mkdtemp(prefix="reckon-sweep-")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from plateau_miner import _full_outputs  # noqa: E402
 
 from reckon_mcp import hooks  # noqa: E402
 from reckon_mcp.ledger import audit_file, parse_transcript  # noqa: E402
@@ -43,7 +49,7 @@ def worst_case_shadow() -> None:
 
 
 def replay_breaker(path: str) -> list[tuple[int, str]]:
-    t = parse_transcript(path)
+    t, full = parse_transcript(path), _full_outputs(path)
     sid = "sweep-" + os.path.basename(path)
     costs = iter([c.cost_usd for c in t.calls])
     hooks._new_cost = lambda con, s, p, offset: (next(costs, 0.0), offset)  # real per-call cost
@@ -57,10 +63,11 @@ def replay_breaker(path: str) -> list[tuple[int, str]]:
                 pi += 1
             payload = {"session_id": sid, "cwd": t.cwd or "/nonexistent", "tool_name": c.name, "tool_input": c.input,
                        "hook_event_name": "PostToolUseFailure" if c.is_error else "PostToolUse"}
+            out = full.get(c.id, c.output)
             if c.is_error:
-                payload["error"] = c.output
+                payload["error"] = out
             else:
-                payload["tool_response"] = ({"stdout": c.output, "stderr": ""} if c.name == "Bash"
+                payload["tool_response"] = ({"stdout": out, "stderr": ""} if c.name == "Bash"
                                             else {"type": "text"})
             res = hooks.record_tool_use(payload)
             if res["tripped"]:
@@ -72,8 +79,11 @@ def replay_breaker(path: str) -> list[tuple[int, str]]:
 
 def main() -> int:
     worst_case_shadow()
-    root = os.path.expanduser(sys.argv[1] if len(sys.argv) > 1 else "~/.claude/projects")
+    args = [a for a in sys.argv[1:] if a != "--sandboxes"]
+    root = os.path.expanduser(args[0] if args else "~/.claude/projects")
     files = [f for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True) if "/subagents/" not in f]
+    sandbox = ("-private-tmp-", "-tmp-")
+    files = [f for f in files if os.path.relpath(f, root).startswith(sandbox) == ("--sandboxes" in sys.argv)]
     calls = total = waste = 0
     flags: list[str] = []
     for f in sorted(files):
