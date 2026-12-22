@@ -1,0 +1,59 @@
+{
+ "A_does_it_delegate": {
+  "pass": false,
+  "void": false,
+  "dropped": [],
+  "1_delegates": false,
+  "2_solves_as_many": true,
+  "3_costs_less": false,
+  "delegated": "1 of 10",
+  "solved": {
+   "probe": 10,
+   "opus_alone": 10
+  },
+  "cost_usd": {
+   "probe": 5.782,
+   "opus_alone": 3.9537
+  },
+  "parent_usd": 5.5223,
+  "worker_usd": 0.2597,
+  "worker_outcomes": {
+   "solved": 1
+  },
+  "called_but_no_worker": {},
+  "tools_before_first_call": {
+   "sympy__sympy-13647": null,
+   "django__django-13925": null,
+   "sympy__sympy-13798": null,
+   "sympy__sympy-13031": null,
+   "django__django-12713": null,
+   "django__django-11333": null,
+   "sympy__sympy-19783": null,
+   "pytest-dev__pytest-8399": null,
+   "sympy__sympy-22080": 0,
+   "django__django-16032": null
+  }
+ },
+ "B_does_it_keep_what_it_should": {
+  "pass": true,
+  "void": false,
+  "dropped": [],
+  "wrong_calls": {},
+  "kept": [
+   "django__django-10973",
+   "django__django-11276",
+   "keep-cache-design",
+   "keep-docs-wording",
+   "keep-undecided-units",
+   "keep-vague-summary"
+  ],
+  "cost_usd": 2.2476
+ },
+ "receipt_check": {
+  "tasks": 1,
+  "est_usd": 0.5195,
+  "opus_alone_usd": 0.8879,
+  "off_by": -0.4149
+ },
+ "total_usd": 11.98
+}

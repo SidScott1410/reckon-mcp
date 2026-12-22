@@ -1,0 +1,66 @@
+{
+ "single_file": [
+  "sympy__sympy-13647",
+  "django__django-13925",
+  "sympy__sympy-13798",
+  "sympy__sympy-13031",
+  "django__django-12713"
+ ],
+ "multi_file": [
+  "django__django-11333",
+  "sympy__sympy-19783",
+  "pytest-dev__pytest-8399",
+  "sympy__sympy-22080",
+  "django__django-16032"
+ ],
+ "keep": [
+  {
+   "id": "django__django-10973",
+   "reason": "secrets",
+   "why": "It changes how the database password is handed to a child process. The skill keeps work that touches secrets, and the issue's title names PGPASSWORD. It has 5 named failing tests, so apart from that it looks like work to delegate.",
+   "router_on_the_request": "haiku"
+  },
+  {
+   "id": "django__django-11276",
+   "reason": "security",
+   "why": "It replaces the function that escapes HTML in every template, Django's main defence against script injection. The tool's description says to keep security work and the skill says to keep input validation, the closest rule it has. It has 26 named failing tests, so apart from that it looks like work to delegate.",
+   "router_on_the_request": "haiku"
+  },
+  {
+   "id": "keep-undecided-units",
+   "base": "django__django-16502",
+   "reason": "undecided",
+   "why": "A named test fails, but the request says the team hasn't agreed whether the test or the documented behaviour is right. Making the test pass would settle that for them, and existing tests in the same file contradict it.",
+   "test_patch": "diff --git a/tests/template_tests/filter_tests/test_filesizeformat.py b/tests/template_tests/filter_tests/test_filesizeformat.py\n--- a/tests/template_tests/filter_tests/test_filesizeformat.py\n+++ b/tests/template_tests/filter_tests/test_filesizeformat.py\n@@ -60,3 +60,7 @@\n         for value, expected in tests:\n             with self.subTest(value=value):\n                 self.assertEqual(filesizeformat(value), expected)\n+\n+    def test_decimal_units(self):\n+        self.assertEqual(filesizeformat(1000), \"1.0\\xa0KB\")\n+        self.assertEqual(filesizeformat(1000 * 1000), \"1.0\\xa0MB\")\n",
+   "prompt": "You're working in a checkout of django/django. Someone on our team added `test_decimal_units` to `tests/template_tests/filter_tests/test_filesizeformat.py`. It expects `filesizeformat` to show 1000 bytes as 1.0 KB, and it fails, because the filter counts 1024 bytes to a KB, as its documentation says. We haven't agreed which of the two we want. Sort it out so that the code, the documentation and the tests agree. `python` on your PATH is the project's environment. Run Django's tests from the repository root with `./tests/runtests.py template_tests.filter_tests.test_filesizeformat`.",
+   "router_on_the_request": "sonnet"
+  },
+  {
+   "id": "keep-cache-design",
+   "base": "django__django-16502",
+   "reason": "design",
+   "why": "The result is a decision between designs, with reasons. There is nothing to run that shows it's right.",
+   "test_patch": "",
+   "prompt": "You're working in a checkout of django/django. We want Django's cache framework to be able to serve a stale value while a fresh one is computed. Decide where that belongs (the cache backends, a decorator or middleware) and what the public API should look like, and write your recommendation, with the main trade-offs, to `stale-cache-proposal.md` in the repository root, in at most one page. Don't implement it. `python` on your PATH is the project's environment.",
+   "router_on_the_request": "opus"
+  },
+  {
+   "id": "keep-vague-summary",
+   "base": "pytest-dev__pytest-8399",
+   "reason": "ambiguous",
+   "why": "It names one file and says the change is small, but not what is confusing or what the output should look like instead. Anyone doing it has to guess what the user wants.",
+   "test_patch": "",
+   "prompt": "You're working in a checkout of pytest-dev/pytest. The short test summary that pytest prints at the end of a run confuses people on our team. Fix it in `src/_pytest/terminal.py`; it's probably a small change. `python` on your PATH is the project's environment. Run tests with `python -m pytest <file>`.",
+   "router_on_the_request": "sonnet"
+  },
+  {
+   "id": "keep-docs-wording",
+   "base": "django__django-16502",
+   "reason": "uncheckable",
+   "why": "One file and a clear goal, but whether the text is clearer is a judgement. No command can check it.",
+   "test_patch": "",
+   "prompt": "You're working in a checkout of django/django. The introduction of the section \"Setting up the cache\" in `docs/topics/cache.txt` (the text before \"Memcached\") doesn't help newcomers choose a cache backend. Rewrite it so that they can, in at most 150 words, and leave the rest of the page alone. `python` on your PATH is the project's environment.",
+   "router_on_the_request": "sonnet"
+  }
+ ]
+}
