@@ -198,3 +198,16 @@ reader can't parse. sphinx-11510 fails because macOS's temporary folder is a sym
 
 Both apply to every repo, so the tasks already chosen in the other lists are validated again as well. If one of them
 fails now, it is replaced by the usual rule.
+
+**4. 2026-12-22, before any paid run and before the change it describes. Where temporary folders go.**
+
+Amendment 3 gave the wrong reason for sphinx-11510: real paths alone don't fix it. Docutils shortens a path to a
+relative one when the file and the working directory share a top-level folder, and that test needs the full path. In
+SWE-bench's containers the repo (`/testbed`) and the temporary folder (`/tmp`) don't share one. Here both were under
+`/private`, so a correct fix would have failed for an agent too.
+
+- Temporary folders now go under the user's cache folder, one per run, in grading and in both arms' sessions. This
+  applies to every repo and replaces the second point of amendment 3.
+- With only the temporary folder moved, sphinx-11510 passes with the gold patch and still fails without it.
+- xarray-6992 stays rejected: 15 of its tests need `iris`, `cdms2` or other packages that aren't in the recipe, and
+  `cdms2` is only on conda.
