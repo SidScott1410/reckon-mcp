@@ -56,10 +56,10 @@ def test_solved_only_when_the_check_passes_here(repo, plan, tmp_path):
     r = stretch(TASK, repo, VERIFY, parent="parent-1")
     assert (r["status"], r["tier"], r["model"]) == ("solved", "haiku", "claude-haiku-5-5")
     assert "+    return a + b" in r["diff"]
-    # 2 turns: 2 x (1000 in, 500 out, 20,000 cache reads) at Opus prices, against the cost Claude Code reported
-    assert r["est_baseline_usd"] == pytest.approx(2 * (1000 * 4 + 500 * 20 + 20000 * 0.2) / 1e6)
-    assert r["est_saved_usd"] == pytest.approx(0.036 - 0.004) and r["tokens_avoided"] == 3000
-    assert r["receipt"] == "Reckon Stretcher: solved on Haiku in 2 turns ($0.004 vs est. $0.036 on Opus, ~89% less)"
+    # 2 turns: 2 x (1000 in, 500 out, 20,000 cache reads) at Opus prices x 0.80, against the reported cost
+    assert r["est_baseline_usd"] == pytest.approx(0.80 * 2 * (1000 * 4 + 500 * 20 + 20000 * 0.2) / 1e6)
+    assert r["est_saved_usd"] == pytest.approx(0.0288 - 0.004) and r["tokens_avoided"] == 3000
+    assert r["receipt"] == "Reckon Stretcher: solved on Haiku in 2 turns ($0.004 vs est. $0.029 on Opus, ~86% less)"
     log = json.loads((tmp_path / "log.json").read_text())
     assert log["worker"] == "1" and "--strict-mcp-config" in log["args"]
     assert not any("dangerously" in a or "bypass" in a for a in log["args"])
@@ -206,3 +206,111 @@ def test_totals_and_health_count_losses_and_skip_worker_transcripts(repo, plan, 
     assert t["est_saved_usd"] == pytest.approx(good["est_saved_usd"] + bad["est_saved_usd"])
     assert t["opus_tokens_avoided"] == good["tokens_avoided"]
     assert stretcher.totals("someone-else")["delegated"] == 0
+
+
+def test_a_haiku_worker_is_handed_back_before_the_long_prompt_price(repo, plan):
+    big = "x" * 30_000  # about 10,000 tokens
+    plan({"prompt": 60_000}, {"bash": ["git status", big, False]}, {"sleep": 0.1}, {"prompt": 76_000},
+         {"bash": ["git diff", big, False]}, {"sleep": 30}, FIX)
+    t0 = time.monotonic()
+    r = stretch(TASK, repo, VERIFY)
+    assert (r["status"], r["reason"], r["turns"]) == ("escalated", "context_cap", 2)
+    assert time.monotonic() - t0 < 10 and "higher long-prompt price" in r["handoff"] and r["est_saved_usd"] < 0
+
+
+def test_the_context_guard_leaves_finished_small_and_flat_priced_workers_alone(repo, plan, monkeypatch):
+    plan({"prompt": 60_000}, FIX, {"prompt": 98_000}, {"say": "Done."})  # over the line, but it has finished
+    assert stretch(TASK, repo, VERIFY)["status"] == "solved"
+    git(repo, "checkout", "-q", "calc.py")
+    monkeypatch.setenv("RECKON_STRETCH_MODEL", "claude-sonnet-5-6")  # one price at any size
+    plan({"prompt": 300_000}, FIX, {"say": "Done."})
+    assert stretch(TASK, repo, VERIFY)["status"] == "solved"
+    limits = [stretcher.context_limit(m) for m in ("claude-haiku-5-5", "claude-haiku-5-5-20261001",
+                                                  "claude-sonnet-5-6", "claude-opus-5-6", "unknown")]
+    assert limits == [85_000, 85_000, 0, 0, 0]
+
+
+def test_files_can_be_put_back_on_a_hand_back(repo, plan):
+    (repo / "notes.txt").write_text("mine, untracked")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a - b  # my unsaved work\n")
+    git(repo, "add", "calc.py")
+    (repo / "new").mkdir()
+    before = {p: p.read_text() for p in repo.rglob("*") if p.is_file() and ".git/" not in str(p)}
+    index = git(repo, "diff", "--cached")
+    plan({"edit": ["calc.py", "a - b", "a * b"]}, {"write": ["new/[x].py", "junk"]},
+         {"touch": ["notes.txt", "changed"]}, {"say": "Done."})
+    r = stretch(TASK, repo, VERIFY, restore_on_handback=True)
+    assert (r["reason"], r["restored"]) == ("check_failed", True)
+    after = {p: p.read_text() for p in repo.rglob("*") if p.is_file() and not {".git", "__pycache__"} & set(p.parts)}
+    assert after == before and git(repo, "diff", "--cached") == index
+    assert "have been undone" in r["handoff"] and "a * b" in r["handoff"]  # the diff survives
+    plan({"edit": ["calc.py", "a - b", "a * b"]}, {"say": "Done."})
+    assert not stretch(TASK, repo, VERIFY)["restored"] and "a * b" in (repo / "calc.py").read_text()
+
+
+def test_a_solved_task_is_never_undone(repo, plan):
+    plan(FIX, {"say": "Done."})
+    assert stretch(TASK, repo, VERIFY, restore_on_handback=True)["status"] == "solved"
+    assert "a + b" in (repo / "calc.py").read_text()
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def test_a_check_can_be_cancelled_and_leaves_nothing_running(repo, plan, tmp_path):
+    pid = tmp_path / "pid"
+    (repo / "tests/test_slow.py").write_text(
+        f"import os, time\n\n\ndef test_slow():\n    open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
+        "    time.sleep(60)\n")
+    cancel = threading.Event()
+
+    def when_running():
+        while not (pid.exists() and pid.read_text()):
+            time.sleep(0.05)
+        cancel.set()
+
+    threading.Thread(target=when_running, daemon=True).start()
+    plan(FIX, {"say": "Done."})
+    t0 = time.monotonic()
+    r = stretch(TASK, repo, VERIFY.replace("test_calc", "test_slow"), cancel=cancel)
+    assert r["reason"] == "cancelled" and time.monotonic() - t0 < 20 and not alive(int(pid.read_text()))
+
+
+def test_closing_the_server_takes_the_worker_down(repo, plan, tmp_path):
+    plan({"bash": ["git status", "", False]}, {"sleep": 60})
+    code = ("import sys, threading, time; from reckon_mcp import server, stretcher; import signal; "
+            "signal.signal(signal.SIGTERM, server._quit); "
+            "threading.Thread(target=stretcher.stretch, args=sys.argv[1:4], daemon=True).start()\n"
+            "while not stretcher._LIVE: time.sleep(0.05)\n"
+            "time.sleep(1); print(next(iter(stretcher._LIVE)).pid, flush=True); time.sleep(60)")
+    p = subprocess.Popen([sys.executable, "-c", code, TASK, str(repo), VERIFY], stdout=subprocess.PIPE, text=True)
+    worker = int(p.stdout.readline())
+    assert alive(worker)
+    p.terminate()
+    assert p.wait(timeout=10) == 128 + 15
+    for _ in range(50):
+        if not alive(worker):
+            break
+        time.sleep(0.1)
+    assert not alive(worker)
+
+
+def test_money_spent_before_an_error_is_still_counted(repo, plan, tmp_path, monkeypatch):
+    def broken(*a, **k):
+        sid = json.loads((tmp_path / "log.json").read_text())["args"]
+        sid = sid[sid.index("--session-id") + 1]
+        s = clean_feature()
+        s.write(tmp_path / "projects" / "p" / f"{sid}.jsonl")
+        raise StretchError("git diff failed")
+
+    monkeypatch.setattr(stretcher, "diff", broken)
+    plan(FIX, {"say": "Done."})
+    with pytest.raises(StretchError):
+        stretch(TASK, repo, VERIFY, parent="me")
+    t = stretcher.totals("me")
+    assert t["handed_back"] == 1 and t["worker_usd"] > 0 and t["est_saved_usd"] == -t["worker_usd"]

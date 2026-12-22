@@ -34,7 +34,7 @@ Don't edit those files until it returns, and run one delegation at a time per ch
 
 - `solved`: the check passed when the server ran it. Read the diff before you build on it.
 - `unverified`: you gave no check. Test it yourself.
-- `escalated`: take over from `handoff`. The worker's changes are still in the tree. Don't delegate the same task again.
+- `escalated`: take over from `handoff`. The worker's changes are still in the tree, unless you passed `restore_on_handback`. Don't delegate the same task again.
 - `keep`: it wasn't delegated. Do it yourself.
 
 Show the user the `receipt` line as it is. The saving in it is an estimate at list prices, not a measure of their plan's limits.

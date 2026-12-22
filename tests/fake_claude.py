@@ -1,5 +1,6 @@
 """A stand-in for `claude -p`: plays the steps in $FAKE_CLAUDE_PLAN and prints Claude Code's stream-json events.
 
+A usage of 1,000 new and 20,000 cached prompt tokens a turn, unless {"prompt": n} changes the cached part.
 Steps: {"write": [path, text]}, {"edit": [path, old, new]}, {"bash": [command, output, is_error]}, {"say": text},
 {"sleep": seconds}, {"touch": [path, text]} (a change that never shows in the stream), {"end": subtype, ...}.
 """
@@ -49,6 +50,8 @@ for step in json.loads(os.environ["FAKE_CLAUDE_PLAN"]):
         tool("Bash", {"command": v[0]}, v[1], v[2])
     elif kind == "touch":
         Path(v[0]).write_text(v[1])
+    elif kind == "prompt":
+        usage = {**usage, "cache_read_input_tokens": v}
     elif kind == "sleep":
         time.sleep(v)
     elif kind == "say":

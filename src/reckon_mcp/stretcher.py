@@ -6,18 +6,21 @@
   2. A headless Claude Code worker (`claude -p`) runs in the same checkout, with a short tool list, no MCP servers
      (so it can't delegate again), and turn, budget and time caps. Permissions are never bypassed.
   3. The worker is stopped, and the task handed back, on any of: two flat edit-test cycles, an edit that was rolled
-     back, a reported ambiguity, a cap, an edit to an existing test, or a final check that doesn't pass.
+     back, a reported ambiguity, a cap (turns, dollars, time or prompt size), an edit to an existing test, or a
+     final check that doesn't pass.
   4. The check is run here, not by the worker, so "solved" never rests on the worker's word.
 
-On a hand-back the files stay as the worker left them. The result carries the diff, the reason, and a git tree
-holding the state from before (`git restore --source=<tree> -- <path>` undoes a file). Snapshots use their own
-index, so the user's staging area, stash and branches aren't touched.
+On a hand-back the files stay as the worker left them, unless the caller asked for them to be put back
+(restore_on_handback). Either way the result carries the diff, the reason, and a git tree holding the state from
+before (`git restore --source=<tree> -- <path>` undoes a file). Snapshots use their own index, so the user's staging
+area, stash and branches aren't touched.
 
-Savings are an estimate: the worker's own tokens at the baseline model's list price. The baseline model never
-ran, so its real cost isn't known. A hand-back counts as a loss of what the worker spent.
+Savings are an estimate: the worker's own tokens at the baseline model's list price, times CALIBRATION. The baseline
+model never ran, so its real cost isn't known. A hand-back counts as a loss of what the worker spent.
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
@@ -37,7 +40,7 @@ from pathlib import Path
 from .hooks import connect, state_dir
 from .ledger import Trajectory, _result_text, classify, default_transcript_dir, parse_records, parse_transcript
 from .plateau import EDIT_TOOLS, PlateauTracker, edited_path, is_test_file
-from .pricing import usage_cost_usd
+from .pricing import LONG_PROMPT, lookup, usage_cost_usd
 from .router import MODEL, TierDecision, classify_task_tier
 
 try:
@@ -46,6 +49,9 @@ except ImportError:  # Windows: the rest of the server must still load
     fcntl = None  # type: ignore[assignment]
 
 FLAT_CYCLES = 2  # stricter than the breaker's 3: handing back early only costs money
+CONTEXT_SHARE = 0.85  # of the prompt size where a model's long-prompt rate starts (Haiku 5.5: 85,000 of 100,000)
+CHARS_PER_TOKEN = 3  # low for code, so that a tool result's size is over- and not underestimated
+CALIBRATION = 0.80  # on 40 tasks run by both, Haiku's tokens at Opus prices came to $34.76; Opus really cost $27.99
 BLOCKED = "STRETCH_BLOCKED:"
 BASELINE = MODEL["opus"]
 WORKER_ENV = "RECKON_STRETCH_WORKER"
@@ -116,16 +122,32 @@ def parse_check(command: str) -> list[str]:
     return argv
 
 
-def command_check(argv: list[str], cwd: Path, timeout: float = CHECK_TIMEOUT_S) -> tuple[bool, str]:
+def command_check(argv: list[str], cwd: Path, timeout: float = CHECK_TIMEOUT_S,
+                  cancel: threading.Event | None = None) -> tuple[bool, str]:
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-    try:
-        p = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return False, f"the check didn't finish within {timeout:.0f} s"
-    except OSError as e:
-        return False, f"the check couldn't start: {e}"
-    return p.returncode == 0, p.stdout + p.stderr
+    with tempfile.TemporaryFile("w+", errors="replace") as out:
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            return False, f"the check couldn't start: {e}"
+        _LIVE.add(p)
+        why, end = "", time.monotonic() + timeout
+        try:
+            while p.poll() is None and not why:
+                if cancel is not None and cancel.is_set():
+                    why = "the check was cancelled"
+                elif time.monotonic() > end:
+                    why = f"the check didn't finish within {timeout:.0f} s"
+                else:
+                    time.sleep(0.05)
+        finally:
+            _kill_group(p)
+            p.wait()
+            _LIVE.discard(p)
+        out.seek(0)
+        text = out.read()
+    return (False, why) if why else (p.returncode == 0, text)
 
 
 # ---------------------------------------------------------------- git
@@ -166,6 +188,24 @@ def diff(top: Path, before: str, after: str) -> str:
     return _git(top, "diff", "--no-ext-diff", "--no-color", before, after)
 
 
+def restore(top: Path, before: str, after: str) -> None:
+    """Undo what changed between two snapshots, in the working files only. Files the worker added are removed; the
+    `after` tree still holds them."""
+    fields = _git(top, "diff", "--no-renames", "--name-status", "-z", before, after).split("\0")
+    changed = list(zip(fields[::2], fields[1::2], strict=False))
+    added = [f for status, f in changed if status == "A"]
+    others = [f for status, f in changed if status != "A"]
+    for f in added:
+        (top / f).unlink(missing_ok=True)
+        for d in (top / f).parents:  # and the folders it made for them
+            if d == top or any(d.iterdir()):
+                break
+            d.rmdir()
+    for i in range(0, len(others), 200):
+        _git(top, "restore", f"--source={before}", "--worktree", "--", *others[i:i + 200],
+             env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"})
+
+
 def is_existing_test(rel: str, existing: set[str]) -> bool:
     """A test that was there before. A package that is merely called `test` (django/test/client.py) isn't one."""
     if rel not in existing or not is_test_file(rel):
@@ -176,15 +216,26 @@ def is_existing_test(rel: str, existing: set[str]) -> bool:
 # ---------------------------------------------------------------- watching a worker
 
 
+def context_limit(model: str) -> int:
+    """The prompt size at which a worker on this model is handed back. 0 when the model has one rate for any size."""
+    p = lookup(model)
+    limit, _ = LONG_PROMPT.get(p.model if p else model, (0, 1.0))
+    return int(limit * CONTEXT_SHARE)
+
+
 @dataclass
 class Watcher:
     """Reads the worker's stream and says when to stop it. Uses only what is visible while it runs."""
     root: Path
     protected: Callable[[str], bool] = lambda rel: False
     flat_cycles: int = FLAT_CYCLES
+    max_context: int = 0  # prompt tokens; 0 is no limit
     records: list[dict] = field(default_factory=list)
     tracker: PlateauTracker = field(init=False)
     _seen: set = field(default_factory=set)
+    _response: str = ""  # id of the latest response, the prompt it was sent, and what has been added since
+    _prompt: int = 0
+    _added_chars: int = 0
 
     def __post_init__(self) -> None:
         self.tracker = PlateauTracker(root=str(self.root))
@@ -196,6 +247,7 @@ class Watcher:
         self.records.append(rec)
         content = (ev.get("message") or {}).get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        self._measure(ev["message"] if isinstance(ev.get("message"), dict) else {})
         if ev["type"] == "assistant":
             said = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
             return ("ambiguity", asked) if (asked := blocked_reason(said)) else None
@@ -220,7 +272,28 @@ class Watcher:
         for lp in classify(traj):
             if lp.kind == "edit_rollback":
                 return "edit_rollback", f"an edit to {relative(lp.signature, self.root)} was rolled back"
+        # only here, after a tool result, is another request sure to follow; a worker that has finished isn't stopped
+        if self.max_context and (size := self.next_prompt()) >= self.max_context:
+            return "context_cap", (f"its next prompt would be about {size:,} tokens, close to the size where this "
+                                   "model's higher long-prompt price starts")
         return None
+
+    def _measure(self, message: dict) -> None:
+        usage = message.get("usage")
+        if message.get("role") != "user" and isinstance(usage, dict):
+            size = sum(int(usage.get(k) or 0) for k in
+                       ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            if message.get("id") != self._response or size != self._prompt:
+                self._response, self._prompt, self._added_chars = str(message.get("id")), size, 0
+        content = message.get("content")
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict):  # images are left out: their base64 says nothing about their tokens
+                self._added_chars += len(_result_text(b.get("content"))) if b.get("type") == "tool_result" else \
+                    len(json.dumps(b.get("input") or b.get("text") or b.get("thinking") or "", ensure_ascii=False))
+
+    def next_prompt(self) -> int:
+        """Tokens in the next request: the last prompt as billed, plus an estimate of what has been added since."""
+        return self._prompt + self._added_chars // CHARS_PER_TOKEN
 
 
 def blocked_reason(text: str) -> str | None:
@@ -258,6 +331,18 @@ class WorkerRun:
         return sum(int(u.get(k) or 0) for _, u in self.usage for k in keys)
 
 
+_LIVE: set[subprocess.Popen] = set()  # started here and still running
+
+
+def stop_all() -> None:
+    """For when this process is going away: a worker must not go on editing and spending without its watcher."""
+    for p in list(_LIVE):
+        _kill_group(p)
+
+
+atexit.register(stop_all)
+
+
 def transcripts_of(session_id: str) -> list[Path]:
     root = default_transcript_dir()
     main = next(iter(root.glob(f"*/{session_id}.jsonl")), None)
@@ -293,6 +378,7 @@ def run_worker(prompt: str, cwd: Path, model: str, limits: Limits, *, allowed: l
         proc = subprocess.Popen(cmd, cwd=cwd, env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=err, text=True, errors="replace",
                                 start_new_session=True)
+        _LIVE.add(proc)
         done = threading.Event()
 
         def guard() -> None:  # the caps that hold even when the worker prints nothing
@@ -332,6 +418,8 @@ def run_worker(prompt: str, cwd: Path, model: str, limits: Limits, *, allowed: l
             done.set()
             if proc.poll() is None:
                 _stop(proc)
+            _kill_group(proc)  # anything it left running in the background
+            _LIVE.discard(proc)
         err.seek(0)
         stderr = err.read()[-600:]
     run.wall_s = round(time.monotonic() - t0, 1)
@@ -356,6 +444,10 @@ def _stop(proc: subprocess.Popen) -> None:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         pass
+    _kill_group(proc)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -383,8 +475,8 @@ def _account(run: WorkerRun, result: dict, watcher: Watcher | None) -> None:
 # ---------------------------------------------------------------- one delegation
 
 
-REASONS = {"trajectory_plateau", "edit_rollback", "ambiguity", "turn_cap", "budget_cap", "time_cap", "test_edit",
-           "check_failed", "worker_error", "cancelled"}
+REASONS = {"trajectory_plateau", "edit_rollback", "ambiguity", "turn_cap", "budget_cap", "time_cap", "context_cap",
+           "test_edit", "check_failed", "worker_error", "cancelled"}
 
 
 @dataclass
@@ -397,12 +489,13 @@ class Attempt:
     before: str
     diff: str
     check_output: str = ""
+    restored: bool = False  # the working files were put back as they were
 
 
 def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[], tuple[bool, str]] | None, *,
             allowed: list[str], denied: list[str], may_edit_tests: bool = False, env: dict | None = None,
             session_id: str | None = None, cancel: threading.Event | None = None,
-            progress: Callable[[int, str], None] | None = None) -> Attempt:
+            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False) -> Attempt:
     """Snapshot, run the worker, stop it on a trigger, then run the check. Shared by the tool and by the A/B."""
     top = toplevel(cwd)
     before = snapshot(top)
@@ -412,36 +505,49 @@ def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[]
         return not may_edit_tests and is_existing_test(rel, existing)
 
     run = run_worker(task, cwd, model, limits, allowed=allowed, denied=denied, system=SYSTEM,
-                     watcher=Watcher(top, protected), env={**(env or {}), WORKER_ENV: "1"}, session_id=session_id,
+                     watcher=Watcher(top, protected, max_context=context_limit(model)),
+                     env={**(env or {}), WORKER_ENV: "1"}, session_id=session_id,
                      extra_args=["--strict-mcp-config"], cancel=cancel, progress=progress)
     after = snapshot(top, None)  # the work is done and paid for: never lose it to the size limit
     changed = [f for f in _git(top, "diff", "--name-only", "-z", before, after).split("\0") if f]
     out = Attempt("escalate", run.stop, run.detail, run, before, diff(top, before, after))
-    if run.stop:
-        return out
-    if edited := [f for f in changed if protected(f)]:  # also catches edits made through Bash
+    _judge(out, [f for f in changed if protected(f)], check, cancel)
+    if out.status == "escalate" and restore_on_handback:
+        restore(top, before, after)
+        out.restored = True
+    return out
+
+
+def _judge(out: Attempt, edited: list[str], check: Callable[[], tuple[bool, str]] | None,
+           cancel: threading.Event | None) -> None:
+    if out.run.stop:
+        return
+    if edited:  # also catches edits made through Bash
         out.reason, out.detail = "test_edit", f"it edited an existing test, {edited[0]}"
-        return out
+        return
     if check is None:
         out.status = "unverified"
-        return out
+        return
     ok, out.check_output = check()
     if ok:
         out.status = "solved"
+    elif cancel is not None and cancel.is_set():
+        out.reason, out.detail = "cancelled", "the caller cancelled it"
     else:
         out.reason, out.detail = "check_failed", "it said it was done, but the check doesn't pass"
-    return out
 
 
 def handoff(a: Attempt) -> str:
     """What the next model needs to take over: why it stopped, what changed, and how the check fails."""
     name = a.run.model
-    parts = [f"{name} tried this first and was stopped: {a.detail}. Its changes are still in the working tree. Keep "
-             "what's right, and revert what isn't."]
+    where = ("Its changes have been undone; the files are as they were before." if a.restored else
+             "Its changes are still in the working tree. Keep what's right, and revert what isn't.")
+    parts = [f"{name} tried this first and was stopped: {a.detail}. {where}"]
     if a.run.text and a.reason != "worker_error":
         parts.append(f"Its last message:\n{a.run.text[-1500:]}")
     if a.diff:
-        clipped = a.diff if len(a.diff) <= DIFF_CHARS else a.diff[:DIFF_CHARS] + "\n… (cut; see `git diff`)"
+        more = "\n… (cut)" if a.restored else "\n… (cut; see `git diff`)"
+        clipped = a.diff if len(a.diff) <= DIFF_CHARS else a.diff[:DIFF_CHARS] + more
         parts.append(f"Its diff:\n```diff\n{clipped}\n```")
     else:
         parts.append("It changed no files.")
@@ -459,8 +565,13 @@ def _usd(x: float) -> str:
     return f"${x:.2f}" if x >= 0.10 else f"${x:.3f}"
 
 
+def estimate(run: WorkerRun, baseline: str) -> float:
+    """What the baseline model might have cost for the same work."""
+    return run.priced_at(baseline) * CALIBRATION
+
+
 def receipt(a: Attempt, baseline: str) -> str:
-    est, cost, turns = a.run.priced_at(baseline), a.run.cost_usd, a.run.turns
+    est, cost, turns = estimate(a.run, baseline), a.run.cost_usd, a.run.turns
     who, t = _label(a.run.model), f"{turns} turn{'s' if turns != 1 else ''}"
     if a.status == "escalate":
         return f"Reckon Stretcher: handed back by {who} after {t} ({_usd(cost)} spent, {a.reason}); nothing saved"
@@ -486,7 +597,7 @@ def _record(sid: str, parent: str | None, d: TierDecision, model: str, baseline:
 
 
 def _finish(a: Attempt, baseline: str) -> dict:
-    est = a.run.priced_at(baseline)
+    est = estimate(a.run, baseline)
     solved = a.status == "solved"
     # only checked work counts as saved; anything else is money spent for nothing proven
     row = {"worker_usd": round(a.run.cost_usd, 6), "est_baseline_usd": round(est, 6),
@@ -503,6 +614,23 @@ def _finish(a: Attempt, baseline: str) -> dict:
     return row
 
 
+def _abandon(sid: str, model: str) -> None:
+    """The delegation broke off on an error. What the worker had spent by then still counts, as a loss."""
+    run = WorkerRun(sid, model)
+    _account(run, {}, None)
+    con = connect()
+    try:
+        if run.cost_usd:
+            con.execute("UPDATE stretches SET status = 'error', turns = ?, worker_usd = ?, est_saved_usd = ?, "
+                        "finished_at = ? WHERE worker_session_id = ?",
+                        (run.turns, round(run.cost_usd, 6), -round(run.cost_usd, 6), time.time(), sid))
+        else:
+            con.execute("DELETE FROM stretches WHERE worker_session_id = ?", (sid,))
+        con.commit()
+    finally:
+        con.close()
+
+
 def worker_sessions() -> set[str]:
     """Session ids of every worker, so "the current session" is never mistaken for one of them."""
     if not (state_dir() / "state.sqlite3").is_file():
@@ -514,10 +642,11 @@ def worker_sessions() -> set[str]:
         con.close()
 
 
-BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, minus what the "
-         "workers cost. On 40 benchmark tasks that Opus also ran, this put Opus's cost 24% too high. Hand-backs and "
-         "unchecked runs count as losses. opus_tokens_avoided leaves out cache reads and counts only checked work. "
-         "Neither is a measure of plan limits.")
+BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, times "
+         f"{CALIBRATION:.2f} because the plain sum came out 24% too high on 40 benchmark tasks that Opus also ran, "
+         "minus what the workers cost. Hand-backs and unchecked runs count as losses. What the main session spends on "
+         "handing over and reviewing isn't included. opus_tokens_avoided leaves out cache reads and counts only "
+         "checked work. Neither is a measure of plan limits.")
 
 
 def totals(parent: str | None = None) -> dict:
@@ -551,7 +680,7 @@ def totals(parent: str | None = None) -> dict:
 def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[str] | None = None,
             may_edit_tests: bool = False, parent: str | None = None, baseline: str | None = None,
             limits: Limits | None = None, cancel: threading.Event | None = None,
-            progress: Callable[[int, str], None] | None = None) -> dict:
+            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False) -> dict:
     """Delegate one task. Raises StretchError if it can't be started as asked."""
     if os.environ.get(WORKER_ENV):
         raise StretchError("this is already a Stretcher worker; it can't delegate again")
@@ -586,21 +715,19 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
             raise StretchError("a worker is already running in this checkout; wait for it to finish") from None
         _record(sid, parent, d, model, baseline)
         try:
-            a = attempt(prompt, cwd, model, limits or Limits(), (lambda: command_check(argv, cwd)) if argv else None,
-                        allowed=allowed, denied=DENIED, may_edit_tests=may_edit_tests, session_id=sid, cancel=cancel,
-                        progress=progress)
+            check = (lambda: command_check(argv, cwd, cancel=cancel)) if argv else None
+            a = attempt(prompt, cwd, model, limits or Limits(), check, allowed=allowed, denied=DENIED,
+                        may_edit_tests=may_edit_tests, session_id=sid, cancel=cancel,
+                        progress=progress, restore_on_handback=restore_on_handback)
         except BaseException:
-            con = connect()
-            con.execute("DELETE FROM stretches WHERE worker_session_id = ? AND status = 'running'", (sid,))
-            con.commit()
-            con.close()
+            _abandon(sid, model)
             raise
         row = _finish(a, baseline)
     out = {"status": {"escalate": "escalated"}.get(a.status, a.status), "tier": d.tier, "model": model,
            "routing_reason": d.reason, "receipt": receipt(a, baseline), "turns": a.run.turns, "wall_s": a.run.wall_s,
            **row, "baseline_model": baseline, "worker_session_id": sid, "restore_tree": a.before}
     if a.status == "escalate":
-        out |= {"reason": a.reason, "handoff": handoff(a),
+        out |= {"reason": a.reason, "restored": a.restored, "handoff": handoff(a),
                 "next": "Take this over yourself, starting from the hand-off. Don't delegate it again."}
     else:
         out |= {"summary": a.run.text[-1500:], "diff": a.diff[:DIFF_CHARS],

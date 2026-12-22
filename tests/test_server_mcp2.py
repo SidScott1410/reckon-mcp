@@ -95,4 +95,5 @@ def test_tool_inputs_do_not_expose_internals():
 
     tools, _ = run(go, "auto")
     assert tools["heal_guardrails"] == {"project_dir", "all_projects"}
-    assert tools["stretch_delegate"] == {"task", "verify_command", "files", "project_dir", "may_edit_tests"}
+    assert tools["stretch_delegate"] == {"task", "verify_command", "files", "project_dir", "may_edit_tests",
+                                         "restore_on_handback"}

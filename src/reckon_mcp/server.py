@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import threading
 from functools import partial
 from pathlib import Path
@@ -199,7 +200,7 @@ def estimate_deployment_frontier(model: str, prompt_tokens: int, output_tokens: 
 @mcp.tool()
 async def stretch_delegate(task: str, ctx: Context, verify_command: str | None = None,
                            files: list[str] | None = None, project_dir: str | None = None,
-                           may_edit_tests: bool = False) -> dict:
+                           may_edit_tests: bool = False, restore_on_handback: bool = False) -> dict:
     """Run one bounded coding sub-task on a cheaper model (Haiku, or Sonnet for wider work) in this checkout, to
     save Opus tokens. Use it for mechanical work a command can check: a failing test, a traceback, a lint or type
     error, or a one- or two-file change with clear acceptance criteria. Keep design, ambiguity and security work.
@@ -207,6 +208,7 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
     task: self-contained instructions; the worker sees none of this conversation.
     verify_command: the narrowest test, lint or type-check command that proves it, with no pipes or `&&`.
     files: files expected to change, if known. may_edit_tests: only when the task is to change existing tests.
+    restore_on_handback: put the files back as they were if the task is handed back; the diff is still returned.
 
     The worker is stopped and the task handed back if it stalls (two edit-test cycles with no more tests passing, a
     rolled-back edit), reports an ambiguity, edits an existing test, hits a cap, or fails the check. status is
@@ -225,7 +227,8 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
             pass
 
     work = partial(stretcher.stretch, task, root, verify_command, files, may_edit_tests,
-                   parent=traj.session_id if traj else None, cancel=cancel, progress=progress)
+                   parent=traj.session_id if traj else None, cancel=cancel, progress=progress,
+                   restore_on_handback=restore_on_handback)
     try:
         return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
     except stretcher.StretchError as e:
@@ -291,7 +294,15 @@ def heal_guardrails(heal: Annotated[_Heal, Resolve(_plan)],
     return {**out, "status": "declined", "detail": "The user didn't approve it. Don't write it another way."}
 
 
+def _quit(signum: int, _frame: object) -> None:
+    stretcher.stop_all()
+    os._exit(128 + signum)
+
+
 def main() -> None:
+    for name in ("SIGTERM", "SIGHUP"):  # Claude Code is closing: take any running worker down too
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _quit)
     mcp.run()  # stdio
 
 

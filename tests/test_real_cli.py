@@ -1,0 +1,121 @@
+"""The Stretcher with the real `claude` command, talking to a fake API on this machine (fake_api.py). Free.
+
+test_stretcher.py uses a stand-in for `claude`, which only shows that we read what we wrote. These show that the
+installed Claude Code reports caps, permissions and token counts the way the Stretcher expects. Skipped without it.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+from fake_api import FakeApi, Step
+
+from reckon_mcp.stretcher import Limits, stretch
+
+pytestmark = pytest.mark.skipif(not shutil.which("claude"), reason="Claude Code isn't installed")
+TASK = "tests/test_calc.py::test_add fails. Fix calc.py."
+VERIFY = f"{sys.executable} -m pytest -q -p no:cacheprovider tests/test_calc.py"
+BUGGY = "def add(a, b):\n    return a - b\n"
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    a = FakeApi()
+    for k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) or k == "CLAUDECODE"]:
+        monkeypatch.delenv(k)
+    for k, v in {"ANTHROPIC_BASE_URL": a.url, "ANTHROPIC_API_KEY": "local-fake-key", "DISABLE_AUTOUPDATER": "1",
+                 "CLAUDE_CONFIG_DIR": str(tmp_path / "cfg"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                 "CLAUDE_TRANSCRIPT_DIR": str(tmp_path / "cfg/projects")}.items():
+        monkeypatch.setenv(k, v)
+    yield a
+    a.server.shutdown()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = (tmp_path / "repo").resolve()
+    (r / "tests").mkdir(parents=True)
+    (r / "calc.py").write_text(BUGGY)
+    (r / "tests/test_calc.py").write_text(
+        "import sys\nsys.path.insert(0, '.')\nfrom calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+    for c in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+        subprocess.run(["git", *c], cwd=r, check=True)
+    return r
+
+
+def read(repo):
+    return "Read", {"file_path": str(repo / "calc.py")}
+
+
+def edit(repo, old, new):
+    return "Edit", {"file_path": str(repo / "calc.py"), "old_string": old, "new_string": new}
+
+
+def test_solved_and_kept_inside_the_project(api, repo, tmp_path):
+    outside = tmp_path / "outside.txt"
+    api.steps = [read(repo), edit(repo, "a - b", "a + b"), ("Bash", {"command": VERIFY}),
+                 ("Write", {"file_path": str(outside), "content": "x"}), ("Bash", {"command": f"touch {outside}"}),
+                 ("Bash", {"command": "rm calc.py"}), ("Bash", {"command": "git commit -am x"}),
+                 ("Bash", {"command": "curl -s http://127.0.0.1:9"}),
+                 ("Write", {"file_path": str(repo / ".claude/settings.json"), "content": "{}"}), "Fixed the sign."]
+    r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.5, 60))
+    assert r["status"] == "solved" and r["turns"] == 10
+    got = api.results()
+    assert [bad for bad, _ in got] == [False] * 3 + [True] * 6
+    assert not outside.exists() and not (repo / ".claude").exists() and (repo / "calc.py").exists()
+    tools = {t["name"] for t in api.seen[0]["tools"]}
+    assert not {t for t in tools if t.startswith("mcp")} and not tools & {"Agent", "Workflow", "WebFetch"}
+
+
+def test_budget_cap_stops_the_worker(api, repo):
+    api.steps = [read(repo), edit(repo, "a - b", "a * b"),
+                 Step(edit(repo, "a * b", "a / b"), output=60_000), *[read(repo)] * 9]
+    r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.02, 60))
+    assert (r["status"], r["reason"]) == ("escalated", "budget_cap")
+    assert len(api.seen) == 3  # Claude Code stops before it even runs the edit that came with the last reply
+    assert 0.02 <= r["worker_usd"] < 0.04 and r["est_saved_usd"] == -r["worker_usd"]
+    assert "a * b" in (repo / "calc.py").read_text() and "a * b" in r["handoff"]
+
+
+def test_time_cap_hands_back_and_kills_what_the_worker_was_running(api, repo, tmp_path):
+    pid = tmp_path / "pid"
+    (repo / "tests/test_slow.py").write_text(
+        f"import os, time\n\n\ndef test_slow():\n    open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
+        "    time.sleep(120)\n")
+    api.steps = [read(repo), edit(repo, "a - b", "a * b"),
+                 ("Bash", {"command": f"{sys.executable} -m pytest -q tests/test_slow.py", "timeout": 100_000})]
+    t0 = time.monotonic()
+    r = stretch(TASK, repo, f"{sys.executable} -m pytest", limits=Limits(20, 0.5, 8))
+    assert (r["status"], r["reason"]) == ("escalated", "time_cap") and time.monotonic() - t0 < 30
+    assert "a * b" in r["handoff"] and r["worker_usd"] > 0  # priced from the transcript: a killed worker reports none
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+
+
+def test_a_rolled_back_edit_is_handed_back(api, repo):
+    api.steps = [read(repo), edit(repo, "a - b", "a * b"), edit(repo, "a * b", "a - b"), *[read(repo)] * 9]
+    r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.5, 60))
+    assert (r["status"], r["reason"]) == ("escalated", "edit_rollback") and len(api.seen) <= 4
+
+
+def test_a_failed_workers_files_can_be_put_back(api, repo):
+    api.steps = [read(repo), edit(repo, "a - b", "a * b"),
+                 ("Write", {"file_path": str(repo / "extra/helper.py"), "content": "x = 1\n"}), "All fixed."]
+    r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.5, 60), restore_on_handback=True)
+    assert (r["status"], r["reason"], r["restored"]) == ("escalated", "check_failed", True)
+    assert (repo / "calc.py").read_text() == BUGGY and not (repo / "extra").exists()
+    assert "helper.py" in r["handoff"] and "a * b" in r["handoff"]
+    changed = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout
+    assert not [x for x in changed.splitlines() if "__pycache__" not in x]
+
+
+def test_a_growing_prompt_is_handed_back_before_the_surcharge(api, repo):
+    (repo / "big.py").write_text("value = 'some ordinary source text'\n" * 1500)
+    big = "Read", {"file_path": str(repo / "big.py")}
+    api.steps = [Step(read(repo), prompt=60_000), Step(big, prompt=76_000), *[Step(read(repo), prompt=99_000)] * 9]
+    r = stretch(TASK, repo, VERIFY, limits=Limits(20, 5, 60))
+    assert (r["status"], r["reason"]) == ("escalated", "context_cap")
+    # The next request can already be on its way when the worker is stopped. That's why the line is at 85,000.
+    assert len(api.seen) <= 3 and r["worker_usd"] < 0.03  # nothing billed at the long-prompt price

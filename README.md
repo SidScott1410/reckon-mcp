@@ -131,13 +131,16 @@ The worker is a headless Claude Code session in the same checkout. It can edit i
 - two edit-and-test cycles in a row pass no new test, or an edit is rolled back
 - it reports that the task is ambiguous, or edits a test that already existed
 - it reaches a cap (40 turns, $0.50 or 15 minutes)
+- it's on Haiku and its next prompt would be about 85,000 tokens or more; above 100,000, Haiku 5.5 costs five times as much
 - your `verify_command` doesn't pass when the server runs it, whatever the worker claims
+
+Its changes stay in your files so you can build on them. Pass `restore_on_handback=true` to have them undone instead; the diff is returned either way.
 
 ```
 Reckon Stretcher: solved on Haiku in 3 turns ($0.012 vs est. $0.41 on Opus, ~97% less)
 ```
 
-That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices. On 40 benchmark tasks that Opus also ran, it was 24% too high. Hand-backs and unchecked runs count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
+That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices, times 0.80, because the plain sum was 24% too high on 40 benchmark tasks that Opus also ran. It leaves out what the main session spends on handing over and reviewing. Hand-backs and unchecked runs count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
 
 `RECKON_STRETCH_MODEL` changes the Haiku-tier model, and `RECKON_STRETCH_BASELINE` the model it's compared with. It needs a git repository, and macOS or Linux.
 
