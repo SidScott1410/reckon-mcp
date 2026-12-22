@@ -21,7 +21,7 @@ classifiers = [
 # design), so it is a hard dependency. reckon_mcp still imports it lazily and
 # falls back to a vendored copy of its priors if it is missing or its API moves.
 dependencies = [
-  "mcp[cli]>=1.2,<2",  # FastMCP; mcp 2.x renamed it MCPServer
+  "mcp[cli,skills]>=2.4,<3",  # 2.4 is the first with the Skills extension (still beta there)
   "pydantic>=2.6",
   "berth-placement>=0.8",
 ]
@@ -48,6 +48,9 @@ Homepage = "https://github.com/SidScott1410/reckon-mcp"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+reckon_mcp = ["skills/*/*.md"]  # served over MCP, so it has to ship in the wheel
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

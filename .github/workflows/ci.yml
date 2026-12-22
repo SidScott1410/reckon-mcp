@@ -37,9 +37,9 @@ jobs:
                   await s.initialize()
                   tools = {t.name for t in (await s.list_tools()).tools}
                   assert tools == {"audit_agent_trajectory", "recommend_model_routing", "get_fresh_eyes_brief",
-                                   "estimate_deployment_frontier"}, tools
+                                   "estimate_deployment_frontier", "stretch_delegate", "heal_guardrails"}, tools
                   res = {str(x.uri) for x in (await s.list_resources()).resources}
-                  assert "reckon://session/current/health" in res, res
+                  assert {"reckon://session/current/health", "skill://rate-limit-stretcher/SKILL.md"} <= res, res
                   print("ok:", sorted(tools))
           asyncio.run(main())
           PY

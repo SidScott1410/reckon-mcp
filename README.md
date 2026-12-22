@@ -113,9 +113,33 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 | tool | `get_fresh_eyes_brief(project_dir=None)` | the Fresh-Eyes brief on demand: the failing tests' source and assertions, `git diff --stat`, which `python`/`pytest` run, stale bytecode. No conversation in it, so a clean sub-agent can diagnose from it |
 | tool | `recommend_model_routing(task_complexity, latency_target_ms)` | stay on Opus or Sonnet, route to Haiku, or self-host, with the list prices and berth predictions behind the call |
 | tool | `estimate_deployment_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms)` | predicted cost per million served tokens and p95 latency on MI300X, H100, A100 and L40S, with SLA feasibility and the Pareto frontier |
+| tool | `stretch_delegate(task, verify_command, files)` | runs one bounded sub-task on Haiku or Sonnet in your checkout, checks the result, and hands it back if it stalls. See [below](#stretch-delegate-bounded-work-to-a-cheaper-model) |
+| tool | `heal_guardrails(project_dir, all_projects)` | `reckon heal` from inside Claude Code: shows the exact `CLAUDE.md` diff in a form, and writes it only if you approve |
+| skill | `rate-limit-stretcher` | teaches Claude when to delegate and when not to. Claude Code loads it from the server in interactive sessions (2.1.331 or newer), not in `claude -p` |
 | hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, a patching plateau (3 edit-and-test cycles that pass no new test), or more than $1.50 spent while one failure keeps recurring. Each trip hands Claude the Fresh-Eyes brief inline |
 | CLI | `reckon heal [--apply]` | this repo's recurring traps, mined from past sessions: the top three time and budget sinks, and `CLAUDE.md` guardrails (preview; `--apply` writes them, idempotently) |
 | hook | `reckon-hook stop` | the one-line receipt above |
+
+### Stretch: delegate bounded work to a cheaper model
+
+> **Built, not yet proven.** A 30-task A/B against Opus alone is [registered](evals/registrations/2026-12-22_stretcher_protocol.md) and hasn't been run.
+
+`stretch_delegate` reads the task with a fixed set of rules ([router.py](src/reckon_mcp/router.py)). Work with a check, such as a failing test, a traceback or a lint error, starts on Haiku. Three or more files, or nothing to check with, starts on Sonnet. Security work, design and vague requests aren't delegated.
+
+The worker is a headless Claude Code session in the same checkout. It can edit inside the project and run tests; it can't commit, reach the network, load MCP servers or start its own agents. It's stopped and the task handed back, with its diff and the reason, if:
+
+- two edit-and-test cycles in a row pass no new test, or an edit is rolled back
+- it reports that the task is ambiguous, or edits a test that already existed
+- it reaches a cap (40 turns, $0.50 or 15 minutes)
+- your `verify_command` doesn't pass when the server runs it, whatever the worker claims
+
+```
+Reckon Stretcher: solved on Haiku in 3 turns ($0.012 vs est. $0.41 on Opus, ~97% less)
+```
+
+That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices. On 40 benchmark tasks that Opus also ran, it was 24% too high. Hand-backs and unchecked runs count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
+
+`RECKON_STRETCH_MODEL` changes the Haiku-tier model, and `RECKON_STRETCH_BASELINE` the model it's compared with. It needs a git repository, and macOS or Linux.
 
 ## Install
 
@@ -138,7 +162,7 @@ For development (tests, eval, demo), clone it instead:
 git clone https://github.com/SidScott1410/reckon-mcp && cd reckon-mcp
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
- `mcp` is pinned below 2.0 because mcp 2.x renamed `FastMCP` to `MCPServer`.
+ It needs `mcp` 2.4 or newer, the first release that can serve skills. That support is still marked beta in the SDK.
 
 ## Wire it into Claude Code
 

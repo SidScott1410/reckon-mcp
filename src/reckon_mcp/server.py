@@ -4,28 +4,45 @@
     tool      audit_agent_trajectory(window_minutes=30)
     tool      recommend_model_routing(task_complexity, latency_target_ms)
     tool      estimate_deployment_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms)
+    tool      get_fresh_eyes_brief(project_dir)
+    tool      stretch_delegate(task, verify_command, files)       runs a bounded task on a cheaper model
+    tool      heal_guardrails(project_dir, all_projects)          CLAUDE.md rules, written only if approved
+    skill     skill://rate-limit-stretcher/SKILL.md               when to delegate, and how
 
 "Current session" is the transcript named by RECKON_TRANSCRIPT, else the most
 recently modified JSONL under CLAUDE_TRANSCRIPT_DIR (default
 ~/.claude/projects). Claude Code appends to the live session's transcript on
-every turn, so the most recent file is the session calling the server.
+every turn, so the most recent file is the session calling the server. Stretcher
+workers write transcripts too; those are skipped.
 """
 from __future__ import annotations
 
 import json
 import os
+import threading
+from functools import partial
 from pathlib import Path
+from typing import Annotated
 
-from mcp.server.fastmcp import FastMCP
+import anyio
+import anyio.from_thread
+import anyio.to_thread
+from mcp.extensions.skills.server import Skills
+from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.resolve import Elicit, Resolve
+from pydantic import BaseModel, Field
 
+from . import stretcher
 from .brief import build_brief
+from .healer import HealPlan, MarkerError, diagnose, plan_heal
 from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
 from .placement import estimate_frontier
 from .plateau import PLATEAU_CYCLES, PlateauTracker
 from .pricing import tokenprice_available
 from .routing import recommend
 
-mcp = FastMCP("reckon-mcp")
+mcp = MCPServer("reckon-mcp", extensions=[Skills(Path(__file__).parent / "skills")])
 
 HEALTH_WINDOW_MIN = 30
 
@@ -34,7 +51,7 @@ def current_transcript() -> Path | None:
     pinned = os.environ.get("RECKON_TRANSCRIPT")
     if pinned and Path(pinned).is_file():
         return Path(pinned)
-    return latest_transcript()
+    return latest_transcript(exclude=stretcher.worker_sessions())
 
 
 def _no_session() -> dict:
@@ -66,6 +83,8 @@ def session_health() -> dict:
         "unpriced_models": full.unpriced_models,
         "prices": full.price_origin,
         "receipt": full.receipt(),
+        "stretcher": {"this_session": stretcher.totals(full.session_id) if full.session_id else None,
+                      "all_sessions": stretcher.totals(), "basis": stretcher.BASIS},
     }
 
 
@@ -175,6 +194,101 @@ def estimate_deployment_frontier(model: str, prompt_tokens: int, output_tokens: 
     Optional arrival_rps adds M/M/c queueing to the p95 and sizes the replica count.
     """
     return estimate_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms, batch, arrival_rps).model_dump()
+
+
+@mcp.tool()
+async def stretch_delegate(task: str, ctx: Context, verify_command: str | None = None,
+                           files: list[str] | None = None, project_dir: str | None = None,
+                           may_edit_tests: bool = False) -> dict:
+    """Run one bounded coding sub-task on a cheaper model (Haiku, or Sonnet for wider work) in this checkout, to
+    save Opus tokens. Use it for mechanical work a command can check: a failing test, a traceback, a lint or type
+    error, or a one- or two-file change with clear acceptance criteria. Keep design, ambiguity and security work.
+
+    task: self-contained instructions; the worker sees none of this conversation.
+    verify_command: the narrowest test, lint or type-check command that proves it, with no pipes or `&&`.
+    files: files expected to change, if known. may_edit_tests: only when the task is to change existing tests.
+
+    The worker is stopped and the task handed back if it stalls (two edit-test cycles with no more tests passing, a
+    rolled-back edit), reports an ambiguity, edits an existing test, hits a cap, or fails the check. status is
+    solved, unverified, escalated (take over from `handoff`) or keep (not delegated). Don't edit the same files
+    until it returns. Show the user the `receipt`.
+    """
+    path = await anyio.to_thread.run_sync(current_transcript)
+    traj = await anyio.to_thread.run_sync(parse_transcript, path) if path else None
+    root = project_dir or os.environ.get("CLAUDE_PROJECT_DIR") or (traj.cwd if traj else None) or os.getcwd()
+    cancel = threading.Event()
+
+    def progress(n: int, tool: str) -> None:
+        try:
+            anyio.from_thread.run(ctx.report_progress, float(n), None, f"worker: {tool}")
+        except Exception:  # noqa: BLE001  the client stopped listening; the worker carries on until cancelled
+            pass
+
+    work = partial(stretcher.stretch, task, root, verify_command, files, may_edit_tests,
+                   parent=traj.session_id if traj else None, cancel=cancel, progress=progress)
+    try:
+        return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+    except stretcher.StretchError as e:
+        return {"status": "refused", "reason": str(e), "next": "Nothing was run. Fix the call, or do it yourself."}
+    finally:
+        cancel.set()  # on a cancelled call this stops the worker; after a finished one it does nothing
+
+
+class ApplyGuardrails(BaseModel):
+    apply: bool = Field(default=True, title="Write this to CLAUDE.md")
+
+
+class _Heal(BaseModel):
+    model_config = {"arbitrary_types_allowed": True}
+    plan: HealPlan
+
+
+def _plan(project_dir: str | None = None, all_projects: bool = False) -> _Heal:
+    root = project_dir or os.environ.get("CLAUDE_PROJECT_DIR")
+    if root is None:
+        path = current_transcript()
+        root = (parse_transcript(path).cwd if path else None) or os.getcwd()
+    return _Heal(plan=plan_heal(root, all_projects))
+
+
+def _can_ask(ctx: Context) -> bool:
+    return ctx.client_capabilities is not None and ctx.client_capabilities.elicitation is not None
+
+
+def _ask(heal: Annotated[_Heal, Resolve(_plan)], ctx: Context) -> ApplyGuardrails | Elicit[ApplyGuardrails]:
+    """The approval form, with the exact diff. Not shown when there is nothing to write or nobody to ask."""
+    if not heal.plan.changes or not _can_ask(ctx):
+        return ApplyGuardrails(apply=False)
+    return Elicit(f"reckon heal wants to change {heal.plan.target}:\n\n{heal.plan.diff()}", ApplyGuardrails)
+
+
+@mcp.tool()
+def heal_guardrails(heal: Annotated[_Heal, Resolve(_plan)],
+                    answer: Annotated[ElicitationResult[ApplyGuardrails], Resolve(_ask)], ctx: Context,
+                    project_dir: str | None = None, all_projects: bool = False) -> dict:
+    """Learn this repo's recurring agent traps from past Claude Code sessions (failures repeated unchanged, patching
+    in circles, missing commands, slow full test suites) and offer short rules for CLAUDE.md.
+
+    The user sees the exact diff in a form, and it's written only if they approve. If the client can't show a form,
+    this returns the diff and writes nothing. all_projects learns from every project's sessions, not just this one's.
+    """
+    p = heal.plan
+    out = {"sessions": p.sessions, "sinks": [diagnose(f) for f in p.frictions[:3]], "path": str(p.target),
+           "diff": p.diff() if p.changes else "", "written": False}
+    if p.error:
+        return {**out, "status": "error", "detail": p.error}
+    if not p.changes:
+        return {**out, "status": "nothing_to_do",
+                "detail": "CLAUDE.md is up to date" if p.rules else "no recurring traps found"}
+    if isinstance(answer, AcceptedElicitation) and answer.data.apply:
+        try:
+            p.write()
+        except MarkerError as e:
+            return {**out, "status": "error", "detail": str(e)}
+        return {**out, "status": "applied", "written": True}
+    if not _can_ask(ctx):
+        return {**out, "status": "preview", "detail": "Not written. `reckon heal --apply` in the project writes it."}
+    return {**out, "status": "declined", "detail": "The user didn't approve it. Don't write it another way."}
 
 
 def main() -> None:

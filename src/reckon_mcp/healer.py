@@ -11,15 +11,18 @@ time and money across sessions:
   - commands that don't exist here (`python: command not found`) and what worked instead
   - test runners that can't import (`No module named pytest`) and the runner that did work
   - commands Claude Code refused because it can't check them (`( ... )` groups)
+  - full test suites that take a minute or more, run again and again while working
 
 It prints the top three sinks in plain English, then a `## Learned Guardrails (Reckon)` block for
 CLAUDE.md: short, deterministic rules with the evidence behind each. Without --apply it only previews.
 With --apply it writes the block between markers; a second run with the same history changes nothing,
-and text outside the markers is never touched. Everything stays on this machine.
+and text outside the markers is never touched. Everything stays on this machine. The MCP server offers the
+same thing as `heal_guardrails`, which shows the exact diff in a form and writes it only if you approve.
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import glob
 import os
 import re
@@ -28,7 +31,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .ledger import LedgerReport, _is_test, _runs_tests, audit_file
+from .ledger import _SELECTS_TESTS, LedgerReport, _is_test, _runs_tests, audit_file
 
 HEADING = "## Learned Guardrails (Reckon)"
 BEGIN = "<!-- reckon:guardrails:begin (written by `reckon heal`; edits between these markers are replaced) -->"
@@ -48,6 +51,9 @@ _NO_MODULE = re.compile(r"No module named '?([\w.]+)'?")
 _GROUP_REFUSED = re.compile(r"can't be checked before it runs", re.I)
 _EPHEMERAL = re.compile(r"\$\{?\w|/tmp/|/private/|/var/folders/|scratchpad")
 _STALE_FIX = re.compile(r"__pycache__|\.pyc\b|PYTHONDONTWRITEBYTECODE|-B\b")
+
+SLOW_SUITE_S = 60  # the runner's own reported time, not wall time: a wait for permission isn't a slow suite
+SLOW_SUITE_RUNS = 3
 
 
 @dataclass
@@ -171,9 +177,18 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                     # the same runner working again means one test needed the module, not that the runner is wrong
                     if runner and runner != _test_part(cmd) and not _EPHEMERAL.search(runner):
                         f.alternatives[runner] += 1
+                continue
+            if c.test_seconds and c.test_seconds >= SLOW_SUITE_S and (suite := full_suite(cmd)):
+                f = get(("slow_suite", suite), "slow_suite", suite)
+                f.count += 1
+                f.calls += 1
+                f.usd += c.cost_usd
+                f.minutes += c.test_seconds / 60
+                f.sessions.add(sid)
     # recurring only: any loop counts; an error pattern must recur across sessions
     keep = [f for f in items.values() if f.kind in ("bash_retry", "patching_plateau", "repeated_read",
-                                                     "edit_rollback") or len(f.sessions) >= 2]
+                                                     "edit_rollback")
+            or (f.count >= SLOW_SUITE_RUNS if f.kind == "slow_suite" else len(f.sessions) >= 2)]
     return sorted(keep, key=lambda f: f.score(), reverse=True)
 
 
@@ -193,6 +208,31 @@ def _test_part(cmd: str) -> str:
                 words = [w for w in words if not re.search(r"\.py\b|::|^tests?/|^-[qvsx]+$", w)]
             return " ".join(words)[:80]
     return ""
+
+
+_VALUE_FLAG = re.compile(r"^(?:-[ncpoWr]|--(?:maxfail|tb|cov|durations|parallel|verbosity|settings|color|timeout"
+                         r"|rootdir|basetemp|junitxml|cov-report))$")
+
+
+def full_suite(cmd: str) -> str:
+    """The runner, if this command runs a whole test suite: no file, directory, label or name picks a part of it."""
+    if not _runs_tests(cmd) or _SELECTS_TESTS.search(cmd):
+        return ""
+    runner = _test_part(cmd)
+    if not runner or _EPHEMERAL.search(runner):
+        return ""
+    seg = next((x for x in re.split(r"&&|;|\||\n", cmd) if _is_test(x) and not re.match(r"\s*cd\s", x)), "")
+    words = [w for w in seg.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\S*$", w)]
+    at = next((k for k, w in enumerate(words) if re.search(r"(?:^|/)(?:pytest|py\.test|runtests\.py|test|unittest|jest"
+                                                           r"|vitest|rspec|tox|nox)$", w)), None)
+    if at is None:
+        return ""
+    rest, skip = [], False
+    for w in words[at + 1:]:
+        if not skip and not w.startswith("-") and w.strip("./") not in ("", "test", "tests"):
+            rest.append(w)
+        skip = bool(_VALUE_FLAG.match(w))
+    return "" if rest else re.sub(r"(?:\s+-\S+)+$", "", runner)
 
 
 def _sessions(f: Friction) -> str:
@@ -221,6 +261,9 @@ def diagnose(f: Friction) -> str:
                 f"({_sessions(f)}){cost}." + (f" `{alt}` worked." if alt else ""))
     if f.kind == "no_module":
         return f"Tests failed to start with `No module named {f.subject}` {f.count} times ({_sessions(f)}){cost}."
+    if f.kind == "slow_suite":
+        return (f"The full suite (`{f.subject}`) ran {f.count} times at ~{f.minutes / f.count:.1f} min each "
+                f"({_sessions(f)}){cost}.")
     if f.kind == "refused_group":
         return (f"{f.count} Bash commands were refused because they grouped commands in `( … )`, which Claude "
                 f"Code can't check before running ({_sessions(f)}){cost}.")
@@ -254,6 +297,10 @@ def rule(f: Friction) -> str:
         return (f"Run tests with `{alt}`; other runners fail with `No module named {f.subject}`. {ev}" if alt
                 else f"`{f.subject}` isn't importable by the default interpreter; find the project's own "
                      f"interpreter before running tests. {ev}")
+    if f.kind == "slow_suite":
+        return (f"The full suite (`{f.subject}`) takes about {f.minutes / f.count:.1f} minutes. While working, "
+                "run only the tests that cover the change, by file or name; run the full suite once, before "
+                f"finishing. {ev}")
     if f.kind == "refused_group":
         return f"Don't wrap Bash commands in `( … )` groups; Claude Code refuses them. Run them one per call. {ev}"
     return f"{f.subject} {ev}"
@@ -279,9 +326,38 @@ def update_claude_md(existing: str, rules: list[str]) -> str:
     return existing + sep + block
 
 
-def heal(project_dir: str | None, all_projects: bool = False, apply: bool = False,
-         transcripts: str | None = None, out=None) -> dict:
-    out = out or sys.stdout
+@dataclass
+class HealPlan:
+    """What heal would write, worked out but not written."""
+    target: Path
+    sessions: int = 0
+    calls: int = 0
+    spend_usd: float = 0.0
+    frictions: list[Friction] = field(default_factory=list)
+    rules: list[str] = field(default_factory=list)
+    existing: str = ""
+    new: str = ""
+    error: str | None = None
+
+    @property
+    def changes(self) -> bool:
+        return self.error is None and self.new != self.existing
+
+    def diff(self) -> str:
+        """The exact change, as a unified diff of CLAUDE.md."""
+        lines = difflib.unified_diff(self.existing.splitlines(), self.new.splitlines(),
+                                     "a/CLAUDE.md" if self.existing else "/dev/null", "b/CLAUDE.md", lineterm="")
+        return "\n".join(lines)
+
+    def write(self) -> None:
+        """Write it, unless CLAUDE.md is no longer the file the diff was made against."""
+        now = self.target.read_text() if self.target.is_file() else ""
+        if now != self.existing:
+            raise MarkerError(f"{self.target} changed since the diff was made")
+        self.target.write_text(self.new)
+
+
+def plan_heal(project_dir: str | None, all_projects: bool = False, transcripts: str | None = None) -> HealPlan:
     root = Path(transcripts or os.environ.get("CLAUDE_TRANSCRIPT_DIR") or Path.home() / ".claude/projects")
     project = None if all_projects else Path(os.path.realpath(project_dir or "."))
     reports = []
@@ -292,38 +368,46 @@ def heal(project_dir: str | None, all_projects: bool = False, apply: bool = Fals
             continue
         if _in_project(r.cwd, project):
             reports.append((r.session_id or Path(path).stem, r))
-    frictions = mine(reports, project)
-    calls = sum(len(r.calls) for _, r in reports)
-    spend = sum(r.total_spend_usd for _, r in reports)
-    where = "all projects" if project is None else str(project)
-    print(f"reckon heal: {len(reports)} sessions, {calls} tool calls, ${spend:.2f} of spend in {where}", file=out)
-    if not frictions:
-        print("\nNo recurring traps found. Nothing to add to CLAUDE.md.", file=out)
-        return {"sessions": len(reports), "frictions": [], "rules": [], "written": False}
-    print("\nTop time and budget sinks:", file=out)
-    for i, f in enumerate(frictions[:3], 1):
-        print(f"  {i}. {diagnose(f)}", file=out)
-    rules = [rule(f) for f in frictions[:8]]
     target = Path(project_dir or ".") / "CLAUDE.md"
-    existing = target.read_text() if target.is_file() else ""
-    print(f"\n{render_block(rules)}", file=out)
-    written = False
-    try:
-        new = update_claude_md(existing, rules)
-    except MarkerError as e:
-        print(f"Not writing {target}: {e}.", file=out)
-        return {"sessions": len(reports), "frictions": [diagnose(f) for f in frictions], "rules": rules,
-                "written": False, "path": str(target), "error": str(e)}
-    if new == existing:
-        print(f"{target} is already up to date.", file=out)
+    plan = HealPlan(target, len(reports), sum(len(r.calls) for _, r in reports),
+                    sum(r.total_spend_usd for _, r in reports), mine(reports, project))
+    plan.existing = plan.new = target.read_text() if target.is_file() else ""
+    plan.rules = [rule(f) for f in plan.frictions[:8]]
+    if plan.rules:
+        try:
+            plan.new = update_claude_md(plan.existing, plan.rules)
+        except MarkerError as e:
+            plan.error = str(e)
+    return plan
+
+
+def heal(project_dir: str | None, all_projects: bool = False, apply: bool = False,
+         transcripts: str | None = None, out=None) -> dict:
+    out = out or sys.stdout
+    p = plan_heal(project_dir, all_projects, transcripts)
+    where = "all projects" if all_projects else os.path.realpath(project_dir or ".")
+    print(f"reckon heal: {p.sessions} sessions, {p.calls} tool calls, ${p.spend_usd:.2f} of spend in {where}", file=out)
+    if not p.frictions:
+        print("\nNo recurring traps found. Nothing to add to CLAUDE.md.", file=out)
+        return {"sessions": p.sessions, "frictions": [], "rules": [], "written": False}
+    print("\nTop time and budget sinks:", file=out)
+    for i, f in enumerate(p.frictions[:3], 1):
+        print(f"  {i}. {diagnose(f)}", file=out)
+    print(f"\n{render_block(p.rules)}", file=out)
+    done = {"sessions": p.sessions, "frictions": [diagnose(f) for f in p.frictions], "rules": p.rules,
+            "written": False, "path": str(p.target)}
+    if p.error:
+        print(f"Not writing {p.target}: {p.error}.", file=out)
+        return {**done, "error": p.error}
+    if not p.changes:
+        print(f"{p.target} is already up to date.", file=out)
     elif apply:
-        target.write_text(new)
-        written = True
-        print(f"Wrote the guardrails to {target}.", file=out)
+        p.write()
+        done["written"] = True
+        print(f"Wrote the guardrails to {p.target}.", file=out)
     else:
-        print(f"Preview only. Run `reckon heal --apply` to write this block to {target}.", file=out)
-    return {"sessions": len(reports), "frictions": [diagnose(f) for f in frictions], "rules": rules,
-            "written": written, "path": str(target)}
+        print(f"Preview only. Run `reckon heal --apply` to write this block to {p.target}.", file=out)
+    return done
 
 
 def main(argv: list[str] | None = None) -> int:

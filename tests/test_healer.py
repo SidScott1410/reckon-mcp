@@ -193,3 +193,30 @@ def test_a_missing_lint_tool_is_not_a_runner_rule(tmp_path):
         write_session(tmp_path, s, r)
     res, _ = run_heal(tmp_path, r)
     assert not any("flake8" in x for x in res["rules"]), res["rules"]
+
+
+def test_full_suite_is_told_apart_from_a_targeted_run():
+    from reckon_mcp.healer import full_suite
+
+    for cmd in ("pytest -q", "python -m pytest -x --maxfail 1", "pytest tests/", "cd /x && pytest -q 2>&1 | tail -5",
+                "./tests/runtests.py --parallel 1", "npm test"):
+        assert full_suite(cmd), cmd
+    for cmd in ("pytest tests/test_a.py", "pytest -k foo", "pytest -m slow", "pytest -m 'not slow'", "pytest src/foo",
+                "python -m pytest tests/unit", "./tests/runtests.py queries", "bin/test sympy/core", "ls tests"):
+        assert not full_suite(cmd), cmd
+
+
+def test_slow_full_suites_become_a_rule_but_quick_or_rare_ones_do_not(tmp_path):
+    from reckon_mcp.healer import plan_heal
+    from reckon_mcp.synthetic import Session
+
+    def history(name, seconds, runs):
+        s = Session(name)
+        for _ in range(runs):
+            s.call("Bash", {"command": "pytest -q"}, f"900 passed in {seconds}s")
+        s.write(tmp_path / name / "p" / "a.jsonl")
+        return plan_heal(str(tmp_path), True, str(tmp_path / name)).rules
+
+    (rule,) = history("slow", 95.0, 3)
+    assert "takes about 1.6 minutes" in rule and "`pytest`" in rule
+    assert history("quick", 5.0, 3) == [] and history("rare", 95.0, 2) == []

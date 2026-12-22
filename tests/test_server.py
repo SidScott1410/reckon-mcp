@@ -118,7 +118,7 @@ def test_stdio_server_lists_resource_and_tools(tmp_path):
 
     tools, res, call, health = anyio.run(go)
     assert tools == {"audit_agent_trajectory", "recommend_model_routing", "estimate_deployment_frontier",
-                     "get_fresh_eyes_brief"}
-    assert res == {"reckon://session/current/health"}
-    assert not call.isError
+                     "get_fresh_eyes_brief", "stretch_delegate", "heal_guardrails"}
+    assert res == {"reckon://session/current/health", "skill://rate-limit-stretcher/SKILL.md"}
+    assert not call.is_error
     assert json.loads(health.contents[0].text)["status"] == "no_transcript"

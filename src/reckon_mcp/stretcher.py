@@ -1,0 +1,610 @@
+"""The Rate-Limit Stretcher: run one bounded sub-task on a cheaper model, watch it, and hand it back if it stalls.
+
+    stretch(task, cwd, verify="pytest -q tests/test_cart.py") -> dict
+
+  1. router.py picks the starting model. Opus-tier work isn't delegated at all.
+  2. A headless Claude Code worker (`claude -p`) runs in the same checkout, with a short tool list, no MCP servers
+     (so it can't delegate again), and turn, budget and time caps. Permissions are never bypassed.
+  3. The worker is stopped, and the task handed back, on any of: two flat edit-test cycles, an edit that was rolled
+     back, a reported ambiguity, a cap, an edit to an existing test, or a final check that doesn't pass.
+  4. The check is run here, not by the worker, so "solved" never rests on the worker's word.
+
+On a hand-back the files stay as the worker left them. The result carries the diff, the reason, and a git tree
+holding the state from before (`git restore --source=<tree> -- <path>` undoes a file). Snapshots use their own
+index, so the user's staging area, stash and branches aren't touched.
+
+Savings are an estimate: the worker's own tokens at the baseline model's list price. The baseline model never
+ran, so its real cost isn't known. A hand-back counts as a loss of what the worker spent.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .hooks import connect, state_dir
+from .ledger import Trajectory, _result_text, classify, default_transcript_dir, parse_records, parse_transcript
+from .plateau import EDIT_TOOLS, PlateauTracker, edited_path, is_test_file
+from .pricing import usage_cost_usd
+from .router import MODEL, TierDecision, classify_task_tier
+
+try:
+    import fcntl
+except ImportError:  # Windows: the rest of the server must still load
+    fcntl = None  # type: ignore[assignment]
+
+FLAT_CYCLES = 2  # stricter than the breaker's 3: handing back early only costs money
+BLOCKED = "STRETCH_BLOCKED:"
+BASELINE = MODEL["opus"]
+WORKER_ENV = "RECKON_STRETCH_WORKER"
+CHECK_TIMEOUT_S = 600
+MAX_UNTRACKED_MB = 50
+DIFF_CHARS = 20_000
+
+SLOW_SUITE_GUARDRAIL = ("Run only the tests that cover what you change, by file or by name. Don't run the full "
+                        "test suite.")
+SYSTEM = f"""You are working on one bounded task for another engineer, who will check the result.
+- {SLOW_SUITE_GUARDRAIL}
+- Don't edit existing tests.
+- Stay inside the task: no refactoring, renaming or clean-up that it doesn't ask for.
+- If the task is ambiguous, needs a design decision, or turns out larger than described, stop. Don't guess. End \
+your reply with one line: {BLOCKED} <what you need to know>
+- When it's done, say in at most three sentences what you changed."""
+
+ALLOWED = ["Read", "Grep", "Glob", "Edit(*)", "Write(*)", "Bash(pytest:*)", "Bash(python -m pytest:*)",
+           "Bash(python3 -m pytest:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+           "Bash(git show:*)", "Bash(git blame:*)"]
+DENIED = ["Edit(.claude/**)", "Edit(.mcp.json)", "Edit(CLAUDE.md)", "Bash(git commit:*)", "Bash(git push:*)",
+          "Bash(git checkout:*)", "Bash(git reset:*)", "Bash(git stash:*)",
+          "Agent", "Workflow", "ScheduleWakeup"]  # a worker's own subagents would run unwatched
+
+
+class StretchError(ValueError):
+    """The task can't be delegated as asked. Nothing was run."""
+
+
+@dataclass
+class Limits:
+    turns: int = 40
+    usd: float = 0.50
+    wall_s: float = 900
+
+
+# ---------------------------------------------------------------- the check
+
+
+_RUNNERS = {"pytest", "py.test", "tox", "nox", "ruff", "mypy", "pyright", "flake8", "pylint", "eslint", "tsc", "jest",
+            "vitest", "rspec", "phpunit", "runtests.py", "test"}
+_SUBCOMMANDS = {"npm": {"test", "run"}, "pnpm": {"test", "run"}, "yarn": {"test", "run"}, "bun": {"test", "run"},
+                "cargo": {"test", "check", "clippy"}, "go": {"test", "vet"}, "make": {"test", "check", "lint"},
+                "mix": {"test"}, "dotnet": {"test"}, "mvn": {"test"}, "gradle": {"test", "check"},
+                "gradlew": {"test", "check"}}
+_MODULES = {"pytest", "unittest", "ruff", "mypy", "flake8", "pylint", "pyright", "tox", "nox"}
+
+
+def parse_check(command: str) -> list[str]:
+    """argv for a test, lint or type-check command. Anything else is refused: this server runs it itself, with
+    no shell, so it must not become a way around the user's Bash permissions."""
+    if re.search(r"[;&|<>`\n]|\$\(", command):
+        raise StretchError("verify_command must be one plain command: no pipes, redirects, `&&` or `$(…)`")
+    try:
+        argv = shlex.split(command)
+    except ValueError as e:
+        raise StretchError(f"verify_command can't be parsed: {e}") from None
+    rest = argv[2:] if argv[:2] in (["uv", "run"], ["poetry", "run"], ["pipenv", "run"]) else argv
+    rest = rest[1:] if rest[:1] == ["npx"] else rest
+    head = os.path.basename(rest[0]) if rest else ""
+    ok = head in _RUNNERS or (len(rest) > 1 and rest[1] in _SUBCOMMANDS.get(head, ()))
+    if re.fullmatch(r"python[\d.]*", head) and len(rest) > 1:
+        ok = (rest[1] == "-m" and len(rest) > 2 and rest[2] in _MODULES) or \
+            os.path.basename(rest[1]) in ("runtests.py", "test") or \
+            (os.path.basename(rest[1]) == "manage.py" and rest[2:3] == ["test"])
+    if not ok:
+        raise StretchError(f"verify_command must be a test, lint or type-check command, not {command[:80]!r}")
+    return argv
+
+
+def command_check(argv: list[str], cwd: Path, timeout: float = CHECK_TIMEOUT_S) -> tuple[bool, str]:
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        p = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, f"the check didn't finish within {timeout:.0f} s"
+    except OSError as e:
+        return False, f"the check couldn't start: {e}"
+    return p.returncode == 0, p.stdout + p.stderr
+
+
+# ---------------------------------------------------------------- git
+
+
+def _git(cwd: Path, *args: str, env: dict | None = None) -> str:
+    p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, errors="replace")
+    if p.returncode:
+        raise StretchError(f"git {args[0]} failed: {p.stderr.strip()[:300]}")
+    return p.stdout
+
+
+def toplevel(cwd: Path) -> Path:
+    try:
+        return Path(_git(cwd, "rev-parse", "--show-toplevel").strip())
+    except (StretchError, OSError):
+        raise StretchError(f"{cwd} isn't in a git repository; without one, the worker's changes can't be shown "
+                           "or undone") from None
+
+
+def snapshot(top: Path, max_untracked_mb: float | None = MAX_UNTRACKED_MB) -> str:
+    """A git tree of the working files (staged, unstaged and untracked, not ignored), written with a private index."""
+    untracked = [top / f for f in _git(top, "ls-files", "-oz", "--exclude-standard").split("\0") if f]
+    mb = sum(f.lstat().st_size for f in untracked if f.is_symlink() or f.exists()) / 1e6
+    if max_untracked_mb is not None and mb > max_untracked_mb:
+        raise StretchError(f"{mb:.0f} MB of untracked files would be copied into git; add them to .gitignore first")
+    with tempfile.TemporaryDirectory() as tmp:
+        index = Path(tmp) / "index"
+        real = top / _git(top, "rev-parse", "--git-path", "index").strip()
+        if real.is_file():
+            shutil.copy2(real, index)  # keeps git's stat cache, so a large repo isn't re-read
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        _git(top, "add", "-A", env=env)
+        return _git(top, "write-tree", env=env).strip()
+
+
+def diff(top: Path, before: str, after: str) -> str:
+    return _git(top, "diff", "--no-ext-diff", "--no-color", before, after)
+
+
+def is_existing_test(rel: str, existing: set[str]) -> bool:
+    """A test that was there before. A package that is merely called `test` (django/test/client.py) isn't one."""
+    if rel not in existing or not is_test_file(rel):
+        return False
+    return bool(re.search(r"(?:^|/)tests/|^test/", rel)) or is_test_file(os.path.basename(rel))
+
+
+# ---------------------------------------------------------------- watching a worker
+
+
+@dataclass
+class Watcher:
+    """Reads the worker's stream and says when to stop it. Uses only what is visible while it runs."""
+    root: Path
+    protected: Callable[[str], bool] = lambda rel: False
+    flat_cycles: int = FLAT_CYCLES
+    records: list[dict] = field(default_factory=list)
+    tracker: PlateauTracker = field(init=False)
+    _seen: set = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        self.tracker = PlateauTracker(root=str(self.root))
+
+    def see(self, ev: dict) -> tuple[str, str] | None:
+        if ev.get("parent_tool_use_id") or ev.get("type") not in ("assistant", "user"):
+            return None
+        rec = {**ev, "toolUseResult": ev.get("toolUseResult") or ev.get("tool_use_result")}
+        self.records.append(rec)
+        content = (ev.get("message") or {}).get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if ev["type"] == "assistant":
+            said = "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+            return ("ambiguity", asked) if (asked := blocked_reason(said)) else None
+        results = {b.get("tool_use_id"): _result_text(b.get("content")) for b in blocks
+                   if b.get("type") == "tool_result"}
+        if not results:
+            return None
+        traj = parse_records(self.records)
+        for c in traj.calls:
+            if c.id not in results or c.id in self._seen:
+                continue
+            self._seen.add(c.id)
+            path = edited_path(c.name, c.input) if c.name in EDIT_TOOLS and not c.is_error else ""
+            if path and self.protected(relative(path, self.root)):
+                return "test_edit", f"it edited an existing test, {relative(path, self.root)}"
+            if not c.refused:
+                self.tracker.observe(c.name, c.input, results[c.id], c.is_error, c.index)
+            if self.tracker.flat >= self.flat_cycles:
+                t = self.tracker
+                return "trajectory_plateau", (f"{t.flat} edit-test cycles in a row on {', '.join(t.files)} without "
+                                              f"more tests passing (still {t.last_passed} of {t.last_total})")
+        for lp in classify(traj):
+            if lp.kind == "edit_rollback":
+                return "edit_rollback", f"an edit to {relative(lp.signature, self.root)} was rolled back"
+        return None
+
+
+def blocked_reason(text: str) -> str | None:
+    m = re.search(rf"^\s*[*`]*{re.escape(BLOCKED)}[*`]*\s*(.*)$", text or "", re.M)
+    return (m.group(1).strip().strip("*`") or "no reason given") if m else None
+
+
+def relative(path: str, root: Path) -> str:
+    real, base = os.path.realpath(root / path), os.path.realpath(root)
+    return os.path.relpath(real, base) if real.startswith(base + os.sep) else path
+
+
+# ---------------------------------------------------------------- running a worker
+
+
+@dataclass
+class WorkerRun:
+    session_id: str
+    model: str
+    stop: str = ""  # "" when it finished by itself, else a reason code
+    detail: str = ""
+    text: str = ""  # its last message
+    turns: int = 0
+    wall_s: float = 0.0
+    cost_usd: float = 0.0
+    cost_source: str = ""  # "claude_code" or "transcript" (a stopped worker reports no cost)
+    usage: list[tuple[str | None, dict]] = field(default_factory=list)  # (model, usage) per response
+
+    def priced_at(self, model: str) -> float:
+        return sum(usage_cost_usd(model, u) or 0.0 for _, u in self.usage)
+
+    def new_tokens(self) -> int:
+        """Input, cache-write and output tokens. Cache reads are left out: they repeat the same context each turn."""
+        keys = ("input_tokens", "cache_creation_input_tokens", "output_tokens")
+        return sum(int(u.get(k) or 0) for _, u in self.usage for k in keys)
+
+
+def transcripts_of(session_id: str) -> list[Path]:
+    root = default_transcript_dir()
+    main = next(iter(root.glob(f"*/{session_id}.jsonl")), None)
+    if main is None:
+        return []
+    return [main, *sorted((main.parent / session_id / "subagents").glob("**/*.jsonl"))]
+
+
+_CAPS = {"error_max_turns": ("turn_cap", "it used all its turns"),
+         "error_max_budget_usd": ("budget_cap", "it used all its budget")}
+
+
+def run_worker(prompt: str, cwd: Path, model: str, limits: Limits, *, allowed: list[str], denied: list[str],
+               system: str | None = None, watcher: Watcher | None = None, env: dict | None = None,
+               session_id: str | None = None, extra_args: list[str] | None = None,
+               cancel: threading.Event | None = None,
+               progress: Callable[[int, str], None] | None = None) -> WorkerRun:
+    """One headless Claude Code session, read as it goes. With a watcher it can be stopped part-way."""
+    sid = session_id or str(uuid.uuid4())
+    run = WorkerRun(session_id=sid, model=model)
+    exe = os.environ.get("RECKON_CLAUDE_BIN") or shutil.which("claude")
+    if not exe:
+        raise StretchError("the `claude` command isn't on PATH")
+    cmd = [exe, "-p", prompt, "--model", model, "--session-id", sid, "--max-turns", str(limits.turns),
+           "--max-budget-usd", f"{limits.usd:g}", "--output-format", "stream-json", "--verbose",
+           "--permission-prompts", "none", *(extra_args or []),
+           *(["--append-system-prompt", system] if system else []),
+           "--allowedTools", *allowed, "--disallowedTools", *denied]
+    t0 = time.monotonic()
+    result: dict = {}
+    calls = 0
+    with tempfile.TemporaryFile("w+", errors="replace") as err:
+        proc = subprocess.Popen(cmd, cwd=cwd, env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=err, text=True, errors="replace",
+                                start_new_session=True)
+        done = threading.Event()
+
+        def guard() -> None:  # the caps that hold even when the worker prints nothing
+            while not done.wait(0.25):
+                if cancel is not None and cancel.is_set():
+                    run.stop, run.detail = "cancelled", "the caller cancelled it"
+                elif time.monotonic() - t0 > limits.wall_s:
+                    run.stop, run.detail = "time_cap", f"it ran longer than {limits.wall_s / 60:.0f} minutes"
+                else:
+                    continue
+                _stop(proc)
+                return
+
+        threading.Thread(target=guard, daemon=True).start()
+        try:
+            for line in proc.stdout:  # type: ignore[union-attr]
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                if ev.get("type") == "result":
+                    result = ev
+                if run.stop:
+                    continue  # drain what is left
+                if progress and ev.get("type") == "assistant":
+                    for b in (ev.get("message") or {}).get("content") or []:
+                        if isinstance(b, dict) and b.get("type") == "tool_use":
+                            calls += 1
+                            progress(calls, str(b.get("name", "")))
+                if watcher and (hit := watcher.see(ev)):
+                    run.stop, run.detail = hit
+                    _stop(proc)
+            code = proc.wait()
+        finally:
+            done.set()
+            if proc.poll() is None:
+                _stop(proc)
+        err.seek(0)
+        stderr = err.read()[-600:]
+    run.wall_s = round(time.monotonic() - t0, 1)
+    run.text = str(result.get("result") or "")
+    if not run.stop:
+        subtype = str(result.get("subtype") or "")
+        if subtype in _CAPS:
+            run.stop, run.detail = _CAPS[subtype]
+        elif not result or result.get("is_error") or subtype != "success":
+            why = run.text or "; ".join(map(str, result.get("errors") or [])) or stderr.strip() or f"exit code {code}"
+            run.stop, run.detail = "worker_error", why[:400]
+        elif asked := blocked_reason(run.text):
+            run.stop, run.detail = "ambiguity", asked
+    _account(run, result, watcher)
+    return run
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """SIGTERM lets Claude Code end its own running command; the whole group is killed if it doesn't exit."""
+    try:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _account(run: WorkerRun, result: dict, watcher: Watcher | None) -> None:
+    trajs: list[Trajectory] = []
+    for p in transcripts_of(run.session_id):
+        try:
+            trajs.append(parse_transcript(p))
+        except OSError:
+            continue
+    if not trajs and watcher:
+        trajs = [parse_records(watcher.records)]
+    turns = [t for tr in trajs for t in tr.turns]
+    run.usage = [(t.model, t.usage) for t in turns if t.usage]
+    run.turns = int(result.get("num_turns") or 0) or (len(trajs[0].turns) if trajs else 0)
+    if isinstance(result.get("total_cost_usd"), int | float):
+        run.cost_usd, run.cost_source = float(result["total_cost_usd"]), "claude_code"
+    else:
+        run.cost_usd, run.cost_source = sum(t.cost_usd or 0.0 for t in turns), "transcript"
+
+
+# ---------------------------------------------------------------- one delegation
+
+
+REASONS = {"trajectory_plateau", "edit_rollback", "ambiguity", "turn_cap", "budget_cap", "time_cap", "test_edit",
+           "check_failed", "worker_error", "cancelled"}
+
+
+@dataclass
+class Attempt:
+    """What a worker did with the task, before anyone decides what happens next."""
+    status: str  # "solved", "unverified" (no check was given) or "escalate"
+    reason: str  # one of REASONS when it escalates
+    detail: str
+    run: WorkerRun
+    before: str
+    diff: str
+    check_output: str = ""
+
+
+def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[], tuple[bool, str]] | None, *,
+            allowed: list[str], denied: list[str], may_edit_tests: bool = False, env: dict | None = None,
+            session_id: str | None = None, cancel: threading.Event | None = None,
+            progress: Callable[[int, str], None] | None = None) -> Attempt:
+    """Snapshot, run the worker, stop it on a trigger, then run the check. Shared by the tool and by the A/B."""
+    top = toplevel(cwd)
+    before = snapshot(top)
+    existing = set(_git(top, "ls-tree", "-rz", "--name-only", before).split("\0"))
+
+    def protected(rel: str) -> bool:
+        return not may_edit_tests and is_existing_test(rel, existing)
+
+    run = run_worker(task, cwd, model, limits, allowed=allowed, denied=denied, system=SYSTEM,
+                     watcher=Watcher(top, protected), env={**(env or {}), WORKER_ENV: "1"}, session_id=session_id,
+                     extra_args=["--strict-mcp-config"], cancel=cancel, progress=progress)
+    after = snapshot(top, None)  # the work is done and paid for: never lose it to the size limit
+    changed = [f for f in _git(top, "diff", "--name-only", "-z", before, after).split("\0") if f]
+    out = Attempt("escalate", run.stop, run.detail, run, before, diff(top, before, after))
+    if run.stop:
+        return out
+    if edited := [f for f in changed if protected(f)]:  # also catches edits made through Bash
+        out.reason, out.detail = "test_edit", f"it edited an existing test, {edited[0]}"
+        return out
+    if check is None:
+        out.status = "unverified"
+        return out
+    ok, out.check_output = check()
+    if ok:
+        out.status = "solved"
+    else:
+        out.reason, out.detail = "check_failed", "it said it was done, but the check doesn't pass"
+    return out
+
+
+def handoff(a: Attempt) -> str:
+    """What the next model needs to take over: why it stopped, what changed, and how the check fails."""
+    name = a.run.model
+    parts = [f"{name} tried this first and was stopped: {a.detail}. Its changes are still in the working tree. Keep "
+             "what's right, and revert what isn't."]
+    if a.run.text and a.reason != "worker_error":
+        parts.append(f"Its last message:\n{a.run.text[-1500:]}")
+    if a.diff:
+        clipped = a.diff if len(a.diff) <= DIFF_CHARS else a.diff[:DIFF_CHARS] + "\n… (cut; see `git diff`)"
+        parts.append(f"Its diff:\n```diff\n{clipped}\n```")
+    else:
+        parts.append("It changed no files.")
+    if a.check_output:
+        parts.append(f"The end of the failing check's output:\n```\n{a.check_output[-2500:]}\n```")
+    return "\n\n".join(parts)
+
+
+def _label(model: str) -> str:
+    m = re.match(r"claude-([a-z]+)", model)
+    return m.group(1).capitalize() if m else model
+
+
+def _usd(x: float) -> str:
+    return f"${x:.2f}" if x >= 0.10 else f"${x:.3f}"
+
+
+def receipt(a: Attempt, baseline: str) -> str:
+    est, cost, turns = a.run.priced_at(baseline), a.run.cost_usd, a.run.turns
+    who, t = _label(a.run.model), f"{turns} turn{'s' if turns != 1 else ''}"
+    if a.status == "escalate":
+        return f"Reckon Stretcher: handed back by {who} after {t} ({_usd(cost)} spent, {a.reason}); nothing saved"
+    done = "solved" if a.status == "solved" else "finished, unchecked,"
+    if est <= 0:
+        return f"Reckon Stretcher: {done} on {who} in {t} ({_usd(cost)}; no {_label(baseline)} price to compare)"
+    return (f"Reckon Stretcher: {done} on {who} in {t} ({_usd(cost)} vs est. {_usd(est)} on {_label(baseline)}, "
+            f"~{max(0.0, 1 - cost / est):.0%} less)")
+
+
+# ---------------------------------------------------------------- records and totals
+
+
+def _record(sid: str, parent: str | None, d: TierDecision, model: str, baseline: str) -> None:
+    con = connect()
+    try:
+        con.execute("INSERT INTO stretches (worker_session_id, parent_session_id, tier, model, baseline_model, status, "
+                    "started_at) VALUES (?, ?, ?, ?, ?, 'running', ?)", (sid, parent, d.tier, model, baseline,
+                                                                         time.time()))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _finish(a: Attempt, baseline: str) -> dict:
+    est = a.run.priced_at(baseline)
+    solved = a.status == "solved"
+    # only checked work counts as saved; anything else is money spent for nothing proven
+    row = {"worker_usd": round(a.run.cost_usd, 6), "est_baseline_usd": round(est, 6),
+           "est_saved_usd": round(est - a.run.cost_usd if solved else -a.run.cost_usd, 6),
+           "tokens_avoided": a.run.new_tokens() if solved else 0}
+    con = connect()
+    try:
+        con.execute("UPDATE stretches SET status = ?, reason = ?, turns = ?, worker_usd = ?, est_baseline_usd = ?, "
+                    "est_saved_usd = ?, tokens_avoided = ?, finished_at = ? WHERE worker_session_id = ?",
+                    (a.status, a.reason, a.run.turns, *row.values(), time.time(), a.run.session_id))
+        con.commit()
+    finally:
+        con.close()
+    return row
+
+
+def worker_sessions() -> set[str]:
+    """Session ids of every worker, so "the current session" is never mistaken for one of them."""
+    if not (state_dir() / "state.sqlite3").is_file():
+        return set()
+    con = connect()
+    try:
+        return {r[0] for r in con.execute("SELECT worker_session_id FROM stretches")}
+    finally:
+        con.close()
+
+
+BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, minus what the "
+         "workers cost. On 40 benchmark tasks that Opus also ran, this put Opus's cost 24% too high. Hand-backs and "
+         "unchecked runs count as losses. opus_tokens_avoided leaves out cache reads and counts only checked work. "
+         "Neither is a measure of plan limits.")
+
+
+def totals(parent: str | None = None) -> dict:
+    """Delegations so far: for one parent session, or all of them."""
+    out = {"delegated": 0, "solved": 0, "unverified": 0, "handed_back": 0, "worker_usd": 0.0, "est_baseline_usd": 0.0,
+           "est_saved_usd": 0.0, "opus_tokens_avoided": 0}
+    if not (state_dir() / "state.sqlite3").is_file():
+        return out
+    con = connect()
+    try:
+        where, args = ("WHERE parent_session_id = ?", (parent,)) if parent else ("", ())
+        rows = con.execute("SELECT status, baseline_model, worker_usd, est_baseline_usd, est_saved_usd, tokens_avoided "
+                           f"FROM stretches {where}", args).fetchall()
+    finally:
+        con.close()
+    for status, baseline, usd, est, saved, tokens in rows:
+        if status == "running":
+            continue
+        out["delegated"] += 1
+        out[{"solved": "solved", "unverified": "unverified"}.get(status, "handed_back")] += 1
+        out["worker_usd"] = round(out["worker_usd"] + usd, 6)
+        out["est_baseline_usd"] = round(out["est_baseline_usd"] + est, 6)
+        out["est_saved_usd"] = round(out["est_saved_usd"] + saved, 6)
+        out["opus_tokens_avoided"] += tokens if "opus" in baseline else 0
+    return out
+
+
+# ---------------------------------------------------------------- the tool
+
+
+def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[str] | None = None,
+            may_edit_tests: bool = False, parent: str | None = None, baseline: str | None = None,
+            limits: Limits | None = None, cancel: threading.Event | None = None,
+            progress: Callable[[int, str], None] | None = None) -> dict:
+    """Delegate one task. Raises StretchError if it can't be started as asked."""
+    if os.environ.get(WORKER_ENV):
+        raise StretchError("this is already a Stretcher worker; it can't delegate again")
+    if fcntl is None:
+        raise StretchError("the Stretcher needs macOS or Linux")
+    cwd = Path(cwd).expanduser()
+    if not cwd.is_dir():
+        raise StretchError(f"{cwd} isn't a folder")
+    argv = parse_check(verify) if verify else None
+    top = toplevel(cwd)
+    d = classify_task_tier(task, files, has_tests=argv is not None)
+    if d.tier == "opus":
+        return {"status": "keep", "tier": "opus", "reason": d.reason, "signals": d.signals,
+                "next": "Not delegated. Do this one yourself."}
+    model = (os.environ.get("RECKON_STRETCH_MODEL") if d.tier == "haiku" else None) or d.model
+    baseline = baseline or os.environ.get("RECKON_STRETCH_BASELINE") or BASELINE
+    prompt = task.strip()
+    if files:
+        prompt += "\n\nFiles expected to change: " + ", ".join(files)
+    allowed = list(ALLOWED)
+    if verify:
+        prompt += f"\n\nThe work is done when this passes: `{verify}`"
+        allowed.append(f"Bash({verify.strip()}:*)")
+    sid = str(uuid.uuid4())
+    lock_dir = state_dir()
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    name = hashlib.sha256(str(top).encode()).hexdigest()[:16]
+    with open(lock_dir / f"stretch-{name}.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise StretchError("a worker is already running in this checkout; wait for it to finish") from None
+        _record(sid, parent, d, model, baseline)
+        try:
+            a = attempt(prompt, cwd, model, limits or Limits(), (lambda: command_check(argv, cwd)) if argv else None,
+                        allowed=allowed, denied=DENIED, may_edit_tests=may_edit_tests, session_id=sid, cancel=cancel,
+                        progress=progress)
+        except BaseException:
+            con = connect()
+            con.execute("DELETE FROM stretches WHERE worker_session_id = ? AND status = 'running'", (sid,))
+            con.commit()
+            con.close()
+            raise
+        row = _finish(a, baseline)
+    out = {"status": {"escalate": "escalated"}.get(a.status, a.status), "tier": d.tier, "model": model,
+           "routing_reason": d.reason, "receipt": receipt(a, baseline), "turns": a.run.turns, "wall_s": a.run.wall_s,
+           **row, "baseline_model": baseline, "worker_session_id": sid, "restore_tree": a.before}
+    if a.status == "escalate":
+        out |= {"reason": a.reason, "handoff": handoff(a),
+                "next": "Take this over yourself, starting from the hand-off. Don't delegate it again."}
+    else:
+        out |= {"summary": a.run.text[-1500:], "diff": a.diff[:DIFF_CHARS],
+                "next": "Review the diff before you build on it." if argv else
+                        "Nothing checked this. Review the diff and test it before you build on it."}
+    return out
+

@@ -110,6 +110,7 @@ class ToolCall(BaseModel):
     error_sig: str = ""  # failures only: the line that identifies the failure (see error_signature)
     refused: bool = False  # the harness refused it before it ran (permission, approval): not an attempt
     test_counts: list[int] | None = None  # Bash test runs: [passed, total], when the summary could be read
+    test_seconds: float | None = None  # how long the runner says the tests took
     tail: str = ""  # failures and test runs: the end of the output (`output` keeps the start)
     cost_usd: float = 0.0
     category: Category = "useful"
@@ -306,6 +307,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 if c.name == "Bash":
                     counts = parse_test_counts(text) if _is_test(str(c.input.get("command", ""))) else None
                     c.test_counts = list(counts) if counts else None
+                    c.test_seconds = parse_test_seconds(text) if counts else None
                 if (c.is_error or c.test_counts) and len(text) > 2000:
                     c.tail = text[-2500:]
                 if c.is_error:
@@ -348,11 +350,14 @@ def parse_transcript(path: str | Path) -> Trajectory:
     return traj
 
 
-def latest_transcript(root: Path | None = None) -> Path | None:
+def latest_transcript(root: Path | None = None, exclude: Iterable[str] = ()) -> Path | None:
+    """The most recently written session, skipping the session ids in `exclude` (the Stretcher's workers)."""
     root = root or default_transcript_dir()
     if not root.exists():
         return None
-    files = [p for p in root.rglob("*.jsonl") if p.is_file() and "subagents" not in p.parts]
+    skip = set(exclude)
+    files = [p for p in root.rglob("*.jsonl") if p.is_file() and "subagents" not in p.parts
+             and p.stem not in skip]
     return max(files, key=lambda p: p.stat().st_mtime) if files else None
 
 
@@ -486,6 +491,18 @@ def parse_test_counts(text: str) -> tuple[int, int] | None:
     from .plateau import parse_test_counts as parse
 
     return parse(text)
+
+
+_TEST_SECONDS = re.compile(r"(?:^Ran \d+ tests? in|\b\d+ [a-z]+,? in) ([\d.]+) ?s(?:econds)?\b", re.M)
+
+
+def parse_test_seconds(text: str) -> float | None:
+    """The duration a test runner printed in its own summary (pytest, unittest, sympy); the last one wins."""
+    found = _TEST_SECONDS.findall(text or "")
+    try:
+        return float(found[-1]) if found else None
+    except ValueError:
+        return None
 
 
 _LOOKS_UP = re.compile(r"\s*[({]?\s*(?:which|type|command -v|whereis|echo|ls|cat|grep|rg|cd)\b")

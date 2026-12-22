@@ -130,6 +130,22 @@ CREATE TABLE IF NOT EXISTS allowances (
   remaining INTEGER NOT NULL,
   allowance TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stretches (
+  worker_session_id TEXT PRIMARY KEY,
+  parent_session_id TEXT,
+  tier TEXT NOT NULL,
+  model TEXT NOT NULL,
+  baseline_model TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  turns INTEGER NOT NULL DEFAULT 0,
+  worker_usd REAL NOT NULL DEFAULT 0,
+  est_baseline_usd REAL NOT NULL DEFAULT 0,
+  est_saved_usd REAL NOT NULL DEFAULT 0,
+  tokens_avoided INTEGER NOT NULL DEFAULT 0,
+  started_at REAL,
+  finished_at REAL
+);
 CREATE TABLE IF NOT EXISTS seen_messages (
   session_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
