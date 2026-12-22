@@ -211,3 +211,45 @@ SWE-bench's containers the repo (`/testbed`) and the temporary folder (`/tmp`) d
 - With only the temporary folder moved, sphinx-11510 passes with the gold patch and still fails without it.
 - xarray-6992 stays rejected: 15 of its tests need `iris`, `cdms2` or other packages that aren't in the recipe, and
   `cdms2` is only on conda.
+
+**5. 2026-12-22, before any paid run and before the code it describes. Changes from a full audit.**
+
+The arms, the prompts, the thresholds and the order of the task lists don't change.
+
+*Tasks*
+
+- **pylint is added to the recipes that may be repaired** (amendment 2 left it out). `py==1.11.0` and `appdirs` are
+  installed, and unpinned packages are resolved as of 2024-06-30, as for the other four repos. sphinx also gets
+  `roman`, and xarray gets `iris`.
+- The multi-file list is therefore picked again: the first 10 valid tasks in list order. This can swap tasks that were
+  already chosen. No model has seen any of them.
+- *Stricter rule.* A task is valid only if arm B's own check (the tests named in the prompt) also passes with the gold
+  patch. Otherwise every Haiku run on it would be escalated whatever it did.
+- *Two hard tasks stay out because of their data, not their packages.* xarray-3993 lists 4 tests as already passing
+  that need the fix. astropy-14369 lists a test name cut off at a space, which also matches a test that needs the fix.
+- Every task names at least one failing test, so every task has a check. Work without a test, lint or type-check
+  command isn't in this test at all, not even as a control, and the result says nothing about it.
+
+*Arm B*
+
+- **New trigger, `context_cap`.** Haiku 5.5 costs 5 times as much for a request with more than 100,000 prompt tokens.
+  A Haiku worker is handed back once its next request is projected to reach 85,000. In the gates 11 of 40 Haiku runs
+  went past that, but they started at about 43,000 tokens because personal connectors were loaded. Workers here load
+  none and start at about 10,000, and the largest growth in the gates was 62,000, so it should rarely fire.
+  If it does fire it probably costs more than it saves: those 11 tasks cost $0.55 on Haiku and $9.51 on Opus, and the
+  surcharge over all 40 runs was $0.04.
+
+*Receipt*
+
+- The estimate is now multiplied by **0.80**, because it came out 24% too high on the 40 gate tasks ($34.76 against
+  $27.99). The 25% rule applies to this corrected number, since that's what the receipt shows. The uncorrected one is
+  reported beside it. The factor comes from the gates, so this test is its first check on new tasks.
+
+*Harness*
+
+- Tests that hang are stopped after 15 minutes and count as failed. Before, they counted as a harness fault, so a model
+  that broke a test into an endless loop would have had its task dropped instead of failed.
+- A usage-limit, billing or sign-in error pauses the runner. It doesn't count towards dropping a task.
+- The code lock covers every module of the package and the content of the 30 task rows, not only their ids.
+- Also reported: how many tasks were kept on a worker that went past the product's own caps (40 turns, $0.50, 15
+  minutes), which are lower than the caps here.
