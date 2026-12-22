@@ -155,7 +155,9 @@ Items 2 to 4 are research, so the answers may surprise us. They'll be published 
 >
 > **The gap: Opus never delegated by itself.** In 10 extra headless runs with the skill and the tool available, it delegated 0 times and cost $6.84, against $5.32 without them. The saving needs the work to actually be handed over. [Results](evals/results/stretcher_ab_2026-12-22/README.md) and [protocol](evals/registrations/2026-12-22_stretcher_protocol.md).
 
-`stretch_delegate` reads the task with a fixed set of rules ([router.py](src/reckon_mcp/router.py)). Work with a check, such as a failing test, a traceback or a lint error, starts on Haiku. Three or more files, or nothing to check with, starts on Sonnet. Security work, design and vague requests aren't delegated.
+`stretch_delegate` reads the task with a fixed set of rules ([router.py](src/reckon_mcp/router.py)). Work with a check, such as a failing test, a traceback or a lint error, starts on Haiku. Three or more files, or nothing to check with, starts on Sonnet. Requests that sound like security work, design or guesswork are handed straight back.
+
+> **Don't rely on that last rule to protect sensitive code.** It looks for words such as "XSS", "vulnerability" or "redesign", so work that doesn't use them gets through. A request to change how a database password reaches a child process, with a failing test named, starts on Haiku. The skill tells Claude to keep security, design and unclear work for itself, but that hasn't been tested yet. Keep those tasks out of `stretch_delegate`, and review its diff as you would anyone's.
 
 The worker is a headless Claude Code session in the same checkout. It can edit inside the project and run tests; it can't commit, reach the network, load MCP servers or start its own agents. It's stopped and the task handed back, with its diff and the reason, if:
 
