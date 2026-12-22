@@ -185,3 +185,16 @@ Written because amendment 1's list has only 3 hard tasks. No model has seen any 
   valid ones in list order are used, and `hard_fallback` fills any gap, as before. The single-file and multi-file
   lists stay as they are.
 - *After that,* a new code lock replaces the one above. The old one stays in git history.
+
+**3. 2026-12-22, before any paid run and before the changes it describes. Two harness settings.**
+
+Diagnosis showed amendment 1 was partly wrong: not every rejected task had a package problem. In astropy-14369 and
+scikit-learn-25102 every test passes with the gold patch, but those repos force coloured output, which the result
+reader can't parse. sphinx-11510 fails because macOS's temporary folder is a symlink. Amendment 2 covers neither, so:
+
+- Tests are graded with `PYTEST_ADDOPTS=--color=no`. This changes how results are printed, not which tests run or what
+  counts as a pass.
+- Temporary folders are given by their real path, in grading and in both arms' sessions.
+
+Both apply to every repo, so the tasks already chosen in the other lists are validated again as well. If one of them
+fails now, it is replaced by the usual rule.
