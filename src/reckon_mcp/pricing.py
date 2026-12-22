@@ -27,6 +27,10 @@ CACHE_WRITE_1H_X = 2.0
 _ANTHROPIC_PAGE = "https://platform.claude.com/docs/en/about-claude/pricing.md"
 _READ_AT = "2026-11-15T05:07:19Z"
 
+# Above this many prompt tokens (cached ones included) in one request, every rate is multiplied. Same page, read
+# 2026-12-22. The feed and the table below list only the base rate.
+LONG_PROMPT: dict[str, tuple[int, float]] = {"claude-haiku-5-5": (100_000, 5.0)}
+
 
 class Price(BaseModel):
     model: str
@@ -42,14 +46,15 @@ class Price(BaseModel):
         return self.cached_input_per_m if self.cached_input_per_m is not None else self.input_per_m
 
 
-def _row(model: str, i: float, o: float, c: float) -> Price:
+def _row(model: str, i: float, o: float, c: float, read_at: str = _READ_AT) -> Price:
     return Price(model=model, input_per_m=i, output_per_m=o, cached_input_per_m=c,
-                 source=_ANTHROPIC_PAGE, read_at=_READ_AT, origin="builtin")
+                 source=_ANTHROPIC_PAGE, read_at=read_at, origin="builtin")
 
 
 # Copied from tokenprice prices/latest.csv, rows with provider=anthropic and
-# provenance=page. USD per million tokens.
+# provenance=page. USD per million tokens. Rows with their own date were read from the page directly.
 BUILTIN: dict[str, Price] = {p.model: p for p in [
+    _row("claude-opus-5-6", 4.0, 20.0, 0.2, "2026-12-22T05:48:47Z"),
     _row("claude-opus-5-5", 4.0, 20.0, 0.2),
     _row("claude-opus-5", 5.0, 25.0, 0.5),
     _row("claude-opus-4-8", 5.0, 25.0, 0.5),
@@ -58,6 +63,7 @@ BUILTIN: dict[str, Price] = {p.model: p for p in [
     _row("claude-opus-4-5", 5.0, 25.0, 0.5),
     _row("claude-opus-4-1", 15.0, 75.0, 1.5),
     _row("claude-opus-4", 15.0, 75.0, 1.5),
+    _row("claude-sonnet-5-6", 2.0, 10.0, 0.1, "2026-12-22T05:48:47Z"),
     _row("claude-sonnet-5-5", 2.0, 10.0, 0.1),
     _row("claude-sonnet-5", 2.0, 10.0, 0.2),
     _row("claude-sonnet-4-6", 3.0, 15.0, 0.3),
@@ -161,7 +167,9 @@ def usage_cost_usd(model: str | None, usage: dict) -> float | None:
     w5m = int(split.get("ephemeral_5m_input_tokens") or 0)
     if w1h + w5m != write:  # no split, or an inconsistent one: price the whole write at 5m
         w1h, w5m = 0, write
-    return (
+    limit, factor = LONG_PROMPT.get(p.model, (0, 1.0))
+    scale = factor if limit and inp + read + write > limit else 1.0
+    return scale * (
         inp * p.input_per_m
         + out * p.output_per_m
         + read * p.cache_read_rate
