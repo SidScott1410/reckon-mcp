@@ -273,3 +273,22 @@ The arms, the prompts, the thresholds and the order of the task lists don't chan
 - 5 of the 8 hard tasks are from sphinx, so the hard stratum is narrower than its number suggests.
 - *The router has seen one of the 30.* A dry run of the harness with a scripted fake model sent sphinx-11510 through
   it, and it answered Sonnet. The router wasn't changed afterwards. No real model has seen any of the 30.
+
+**7. 2026-12-22, before any paid run and before the code it describes. Making the $60 stop hold.**
+
+A pre-flight test killed the runner part-way against a fake API. Its agents kept running, nothing was on disk, and
+money spent before an internal error was recorded as $0. The arms, prompts, tasks and thresholds don't change.
+
+- Every start is written to disk first. A run that was cut off (stopped by hand, a crash, a restart) is priced from
+  its transcripts, counted against the $60, and run again from scratch. It isn't a harness failure and drops nothing.
+- Ctrl-C or a terminate signal stops every agent. A second one stops at once.
+- Before each start, the runner sets aside the caps of that run plus $1.50 for each Opus session and $0.75 for each
+  other one, because Claude Code checks its budget only after a reply has been paid for.
+- A probe's workers can spend about $2 in total. Before, only the parent session was capped.
+- The lock is checked again before every start. If Claude Code has updated itself, the runner pauses.
+- `--stop-after N` pauses after N runs, to look for faults. `status` then shows faults and total spend, but no
+  outcome or cost by arm. The one thing it says about outcomes is whether *every* run so far has failed, which would
+  mean a broken harness. Neither threshold is evaluated before all runs are in.
+- *Cost estimate.* $25 to $35 assumed the hard tasks cost what the gate tasks did. If they cost 2.5 times as much and
+  a quarter of the tasks are escalated, the total is nearer $45. The $60 stop doesn't change. The probe runs last, so
+  it's what would be cut.
