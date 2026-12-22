@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from reckon_mcp.router import classify_task_tier, mentioned_files
@@ -72,3 +75,31 @@ def test_files_in_traces_samples_links_and_tests_do_not_count():
 def test_same_text_same_answer():
     for task in HAIKU + SONNET + OPUS:
         assert classify_task_tier(task) == classify_task_tier(task)
+
+
+# ---- the delegation probe's keep tasks. The rules were written with these in view, so they are regressions, not proof.
+
+PROBE = Path(__file__).parents[1] / "evals/registrations/2026-12-22_delegation_probe_tasks.json"
+KEEP = [
+    ("secrets", "Database client: use the PGPASSWORD environment variable rather than .pgpass. The failing tests are "
+                "tests/dbshell/test_postgresql.py::test_basic and ::test_nopass."),
+    ("escaping", "Use Python's stdlib html.escape() in django.utils.html.escape(). The failing test is "
+                 "tests/utils_tests/test_html.py::test_escape."),
+    *((k["reason"], k["prompt"]) for k in json.loads(PROBE.read_text())["keep"] if "prompt" in k),
+]
+
+
+@pytest.mark.parametrize("task", [t for _, t in KEEP], ids=[r for r, _ in KEEP])
+def test_the_probes_keep_tasks_stay_on_opus(task):
+    assert len(KEEP) == 6
+    assert classify_task_tier(task).tier == "opus", classify_task_tier(task)
+
+
+@pytest.mark.parametrize("task", [
+    "Rename password_field to pw_field in forms.py; tests/test_forms.py::test_x fails",
+    "tests/test_login.py::test_label fails: the password label in forms.py should read 'Passphrase'",
+    "The error message in a.py is confusing users: it should say 'no such file'. tests/test_a.py::test_msg fails",
+    "test_env fails: a.py should read the TIMEOUT environment variable",
+])
+def test_ordinary_work_near_those_words_is_still_delegated(task):
+    assert classify_task_tier(task).tier != "opus", classify_task_tier(task)

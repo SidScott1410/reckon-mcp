@@ -62,6 +62,23 @@ _OPEN = re.compile(
     r"|explore|brainstorm|think about|somehow|make (?:it|this|things) (?:better|faster|cleaner|nicer|more \w+)"
     r"|improve (?:the )?(?:overall|general|code|performance|architecture)|trade-?offs?)\b", re.I)
 
+# How a secret travels: a setting named for one, or one mentioned with where it goes or is shown.
+_SECRET_WORD = r"(?:passwords?|passphrases?|secrets?|credentials?|api keys?|private keys?)"
+_EXPOSED = r"(?:environment|env var\w*|child process|subprocess|command[- ]line|argv|plain ?text|\.pgpass)"
+_SECRETS = re.compile(
+    r"\b[A-Z_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|PRIVATE_KEY|ACCESS_TOKEN)[A-Z_]*\b"
+    rf"|(?i:\b{_SECRET_WORD}\b[^.\n]{{0,80}}{_EXPOSED}\b|{_EXPOSED}\b[^.\n]{{0,80}}\b{_SECRET_WORD}\b)")
+_ESCAPING = re.compile(r"\bhtml[._ -]?escap\w*|\bescap\w+ (?:of )?(?:the )?html\b|\bautoescap\w*|\bmark_safe\b"
+                       r"|\bunsafe html\b|\bsaniti[sz]\w+", re.I)
+# The request says the choice hasn't been made. A failing test doesn't settle it.
+_UNDECIDED = re.compile(r"\b(?:haven't|have not|hasn't|has not|not yet|never) (?:yet )?"
+                        r"(?:agreed|decided|chosen|settled)\b|\bundecided\b|\bup to you (?:which|whether)\b", re.I)
+# Only a person can judge these. Like _OPEN, they decide only when nothing in the task can check the answer.
+_JUDGEMENT = re.compile(
+    r"\bconfus(?:es|ing) (?:to )?(?:people|users|everyone|us|our|customers|newcomers)\b|\blooks? (?:wrong|bad|off)\b"
+    r"|\b(?:re-?write|re-?word|rephrase|polish)\b[^.\n]{0,60}"
+    r"\b(?:it|text|docs?|documentation|wording|introduction|section|paragraph|readme|copy)\b", re.I)
+
 _CROSS_MODULE = re.compile(
     r"\b(?:across (?:the )?(?:\w+ )?(?:codebase|repo(?:sitory)?|project|modules|packages|services)|cross-module"
     r"|(?:every|all) (?:call ?sites?|callers?|usages?|modules?|packages?|occurrences)"
@@ -124,10 +141,16 @@ def classify_task_tier(task: str, files: list[str] | None = None, has_tests: boo
     if m := _SECURITY.search(prose):
         signals.append(f"security:{m.group(0).lower()}")
         return out("opus", f"security-critical work ({m.group(0)!r})")
+    if m := _SECRETS.search(prose) or _ESCAPING.search(prose):
+        signals.append(f"security:{m.group(0).lower()}")
+        return out("opus", f"security-sensitive work ({m.group(0)!r})")
+    if m := _UNDECIDED.search(prose):
+        signals.append(f"undecided:{m.group(0).lower()}")
+        return out("opus", f"the request leaves a decision open ({m.group(0)!r})")
     if m := _ARCHITECTURE.search(prose):
         signals.append(f"architecture:{m.group(0).lower()}")
         return out("opus", f"architecture or design work ({m.group(0)!r})")
-    if not checks and (m := _OPEN.search(prose)):
+    if not checks and (m := _OPEN.search(prose) or _JUDGEMENT.search(prose)):
         signals.append(f"open_ended:{m.group(0).lower()}")
         return out("opus", f"open-ended, with nothing that checks the answer ({m.group(0)!r})")
 
