@@ -51,7 +51,9 @@ except ImportError:  # Windows: the rest of the server must still load
 FLAT_CYCLES = 2  # stricter than the breaker's 3: handing back early only costs money
 CONTEXT_SHARE = 0.85  # of the prompt size where a model's long-prompt rate starts (Haiku 5.5: 85,000 of 100,000)
 CHARS_PER_TOKEN = 3  # low for code, so that a tool result's size is over- and not underestimated
-CALIBRATION = 0.80  # on 40 tasks run by both, Haiku's tokens at Opus prices came to $34.76; Opus really cost $27.99
+# Workers' tokens at Opus prices came to $34.76 against a real $27.99 on 40 tasks, and to $12.06 against $15.64 on 29
+# others. 1.00 is within 25% on both; a factor fitted to either set isn't. See the Stretcher protocol, amendment 8.
+CALIBRATION = 1.00
 BLOCKED = "STRETCH_BLOCKED:"
 BASELINE = MODEL["opus"]
 WORKER_ENV = "RECKON_STRETCH_WORKER"
@@ -665,8 +667,9 @@ def worker_sessions() -> set[str]:
 
 
 BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, times "
-         f"{CALIBRATION:.2f} because the plain sum came out 24% too high on 40 benchmark tasks that Opus also ran, "
-         "minus what the workers cost. Hand-backs and unchecked runs count as losses. What the main session spends on "
+         f"{CALIBRATION:.2f}, minus what the workers cost. Over two sets of benchmark tasks that Opus also ran, the "
+         "price came out 24% too high on one and 23% too low on the other; single tasks were off by up to 2x. "
+         "Hand-backs and unchecked runs count as losses. What the main session spends on "
          "handing over and reviewing isn't included. opus_tokens_avoided leaves out cache reads and counts only "
          "checked work. Neither is a measure of plan limits.")
 

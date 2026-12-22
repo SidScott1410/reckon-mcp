@@ -526,6 +526,7 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
     kept = [i for i in b if b[i]["outcome"].startswith("kept_on")]
     est, real = sum(b[i]["est_baseline_usd"] for i in kept), sum(a[i]["cost_usd"] for i in kept)
     raw = sum(b[i]["est_uncorrected_usd"] for i in kept)
+    now = raw * stretcher.CALIBRATION  # what today's receipt would say; the rows hold what it said during the run
 
     def opus_tokens(x: dict) -> dict:
         c: Counter = Counter()
@@ -556,6 +557,9 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
                            "receipt_must_change": bool(real) and abs(est / real - 1) > 0.25,
                            "uncorrected_usd": round(raw, 4),
                            "uncorrected_off_by": round(raw / real - 1, 4) if real else None,
+                           "now": {"calibration": stretcher.CALIBRATION, "est_usd": round(now, 4),
+                                   "off_by": round(now / real - 1, 4) if real else None,
+                                   "receipt_must_change": bool(real) and abs(now / real - 1) > 0.25},
                            "per_task": {i: round(b[i]["est_baseline_usd"] / a[i]["cost_usd"], 3) for i in kept}},
         "kept_but_over_product_caps": [i for i in kept if b[i]["over_product_caps"]],
         "probe": {"tasks": len(probe), "solved": sum(r["green"] for r in probe),

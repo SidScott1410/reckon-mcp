@@ -1,0 +1,137 @@
+{
+ "void": false,
+ "dropped": [],
+ "tasks": 30,
+ "solved": {
+  "arm_a_opus": 30,
+  "arm_b_stretcher": 30
+ },
+ "cost_usd": {
+  "arm_a_opus": 17.1276,
+  "arm_b_stretcher": 1.8218
+ },
+ "threshold_1_pass_rate": true,
+ "shortfall": 0,
+ "threshold_2_savings": true,
+ "saving": 0.8936,
+ "success": true,
+ "outcomes": {
+  "escalated:solved": 1,
+  "kept_on_haiku:solved": 28,
+  "kept_on_sonnet:solved": 1
+ },
+ "escalations": {
+  "context_cap": 1
+ },
+ "tiers": {
+  "hard": {
+   "haiku": 7,
+   "sonnet": 1
+  },
+  "large_medium": {
+   "haiku": 2
+  },
+  "multi_file": {
+   "haiku": 10
+  },
+  "single_file": {
+   "haiku": 10
+  }
+ },
+ "solved_by_stratum": {
+  "hard": [
+   8,
+   8
+  ],
+  "large_medium": [
+   2,
+   2
+  ],
+  "multi_file": [
+   10,
+   10
+  ],
+  "single_file": [
+   10,
+   10
+  ]
+ },
+ "opus_tokens": {
+  "arm_a_opus": {
+   "input_tokens": 480,
+   "output_tokens": 206951,
+   "cache_read_input_tokens": 10885028,
+   "cache_creation_input_tokens": 1351209
+  },
+  "arm_b_stretcher": {
+   "input_tokens": 16,
+   "output_tokens": 18078,
+   "cache_read_input_tokens": 516694,
+   "cache_creation_input_tokens": 94718
+  }
+ },
+ "wall_s": {
+  "arm_a_opus": 8941,
+  "arm_b_stretcher": 1393
+ },
+ "mcnemar_p": 1.0,
+ "only_opus_arm": [],
+ "only_stretcher_arm": [],
+ "estimate_check": {
+  "tasks": 29,
+  "est_usd": 9.6496,
+  "arm_a_usd": 15.6441,
+  "off_by": -0.3832,
+  "receipt_must_change": true,
+  "uncorrected_usd": 12.062,
+  "uncorrected_off_by": -0.229,
+  "now": {
+   "calibration": 1.0,
+   "est_usd": 12.062,
+   "off_by": -0.229,
+   "receipt_must_change": false
+  },
+  "per_task": {
+   "astropy__astropy-13579": 0.745,
+   "django__django-11087": 0.406,
+   "django__django-11265": 0.687,
+   "django__django-11292": 0.72,
+   "django__django-12039": 1.594,
+   "django__django-12663": 1.072,
+   "django__django-13121": 0.49,
+   "django__django-14170": 0.911,
+   "django__django-15103": 0.907,
+   "django__django-15280": 0.379,
+   "django__django-15382": 0.615,
+   "django__django-15554": 0.657,
+   "django__django-15561": 0.89,
+   "pylint-dev__pylint-4604": 0.757,
+   "pylint-dev__pylint-4661": 0.431,
+   "pylint-dev__pylint-6386": 0.508,
+   "pytest-dev__pytest-5840": 0.383,
+   "pytest-dev__pytest-7490": 0.717,
+   "scikit-learn__scikit-learn-25102": 0.845,
+   "sphinx-doc__sphinx-11510": 0.373,
+   "sphinx-doc__sphinx-7590": 1.207,
+   "sphinx-doc__sphinx-8548": 0.434,
+   "sphinx-doc__sphinx-9229": 0.799,
+   "sphinx-doc__sphinx-9461": 0.778,
+   "sympy__sympy-12419": 0.415,
+   "sympy__sympy-13091": 0.52,
+   "sympy__sympy-17318": 0.436,
+   "sympy__sympy-24066": 0.739,
+   "sympy__sympy-24443": 0.505
+  }
+ },
+ "kept_but_over_product_caps": [],
+ "probe": {
+  "tasks": 10,
+  "solved": 10,
+  "delegated": 0,
+  "cost_usd": 6.8409,
+  "arm_a_usd": 5.3234,
+  "arm_b_usd": 0.1116
+ },
+ "harness_failures": {},
+ "harness_failure_usd": 0
+}

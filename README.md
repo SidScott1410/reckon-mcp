@@ -122,7 +122,9 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 
 ### Stretch: delegate bounded work to a cheaper model
 
-> **Built, not yet proven.** A 30-task A/B against Opus alone is [registered](evals/registrations/2026-12-22_stretcher_protocol.md) and hasn't been run.
+> **Tested on 30 SWE-bench tasks, with one gap.** Sent through the Stretcher, all 30 were solved for $1.82. Opus alone also solved all 30, for $17.13. That is "within 1 task of Opus on 30 tasks", not proof of equal reliability.
+>
+> **The gap: Opus never delegated by itself.** In 10 extra headless runs with the skill and the tool available, it delegated 0 times and cost $6.84, against $5.32 without them. The saving needs the work to actually be handed over. [Results](evals/results/stretcher_ab_2026-12-22/README.md) and [protocol](evals/registrations/2026-12-22_stretcher_protocol.md).
 
 `stretch_delegate` reads the task with a fixed set of rules ([router.py](src/reckon_mcp/router.py)). Work with a check, such as a failing test, a traceback or a lint error, starts on Haiku. Three or more files, or nothing to check with, starts on Sonnet. Security work, design and vague requests aren't delegated.
 
@@ -140,7 +142,7 @@ Its changes stay in your files so you can build on them. Pass `restore_on_handba
 Reckon Stretcher: solved on Haiku in 3 turns ($0.012 vs est. $0.41 on Opus, ~97% less)
 ```
 
-That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices, times 0.80, because the plain sum was 24% too high on 40 benchmark tasks that Opus also ran. It leaves out what the main session spends on handing over and reviewing. Hand-backs and unchecked runs count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
+That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices. On two sets of benchmark tasks that Opus also ran, the total came out 24% too high (40 tasks) and 23% too low (29 tasks), and single tasks were off by up to about 2x. It leaves out what the main session spends on handing over and reviewing. Hand-backs and unchecked runs count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
 
 `RECKON_STRETCH_MODEL` changes the Haiku-tier model, and `RECKON_STRETCH_BASELINE` the model it's compared with. It needs a git repository, and macOS or Linux.
 

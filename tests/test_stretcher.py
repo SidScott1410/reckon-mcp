@@ -56,10 +56,10 @@ def test_solved_only_when_the_check_passes_here(repo, plan, tmp_path):
     r = stretch(TASK, repo, VERIFY, parent="parent-1")
     assert (r["status"], r["tier"], r["model"]) == ("solved", "haiku", "claude-haiku-5-5")
     assert "+    return a + b" in r["diff"]
-    # 2 turns: 2 x (1000 in, 500 out, 20,000 cache reads) at Opus prices x 0.80, against the reported cost
-    assert r["est_baseline_usd"] == pytest.approx(0.80 * 2 * (1000 * 4 + 500 * 20 + 20000 * 0.2) / 1e6)
-    assert r["est_saved_usd"] == pytest.approx(0.0288 - 0.004) and r["tokens_avoided"] == 3000
-    assert r["receipt"] == "Reckon Stretcher: solved on Haiku in 2 turns ($0.004 vs est. $0.029 on Opus, ~86% less)"
+    # 2 turns: 2 x (1000 in, 500 out, 20,000 cache reads) at Opus prices, against the reported cost
+    assert r["est_baseline_usd"] == pytest.approx(2 * (1000 * 4 + 500 * 20 + 20000 * 0.2) / 1e6)
+    assert r["est_saved_usd"] == pytest.approx(0.036 - 0.004) and r["tokens_avoided"] == 3000
+    assert r["receipt"] == "Reckon Stretcher: solved on Haiku in 2 turns ($0.004 vs est. $0.036 on Opus, ~89% less)"
     log = json.loads((tmp_path / "log.json").read_text())
     assert log["worker"] == "1" and "--strict-mcp-config" in log["args"]
     assert not any("dangerously" in a or "bypass" in a for a in log["args"])

@@ -76,6 +76,7 @@ def test_report_applies_both_thresholds():
     e = r["estimate_check"]
     assert e["off_by"] == pytest.approx(0.8 / 0.7 - 1, abs=1e-4) and not e["receipt_must_change"]
     assert e["uncorrected_off_by"] == pytest.approx(1 / 0.7 - 1, abs=1e-4)
+    assert e["now"]["off_by"] == e["uncorrected_off_by"] and e["now"]["receipt_must_change"]  # $1.00 against $0.70
     assert r["kept_but_over_product_caps"] == ["t0"]
 
 
@@ -300,3 +301,12 @@ def test_the_total_stays_under_60_even_if_every_run_costs_the_most_it_can(monkey
         ab.run_all(tasks, tmp_path, tmp_path / "out.jsonl", chosen)
         total = sum(r["cost_usd"] for r in ab.read_rows(tmp_path / "out.jsonl"))
         assert 45 < total <= ab.BUDGET == 60
+
+
+def test_the_receipt_factor_is_within_25_percent_on_both_measured_sets():
+    r = ab.report(ab.read_rows(ab.REPO / "evals/results/stretcher_ab_2026-12-22/out.jsonl"))
+    e = r["estimate_check"]
+    assert r["success"] and (e["off_by"], e["receipt_must_change"]) == (-0.3832, True)  # as registered, for good
+    assert e["now"]["calibration"] == ab.stretcher.CALIBRATION and not e["now"]["receipt_must_change"]
+    assert e["now"]["off_by"] < 0  # too low here, so the receipt doesn't overstate what was saved
+    assert abs(34.76 * ab.stretcher.CALIBRATION / 27.99 - 1) <= 0.25  # the 40 gate tasks, amendment 1
