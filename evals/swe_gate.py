@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -30,10 +31,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plateau_miner import _full_outputs, measure  # noqa: E402
 
 ROOT = Path("/tmp/reckon-swe")
+# Not under /private, where macOS keeps /tmp: docutils gives a relative path when the repo and the temp folder share a
+# top-level folder, and a sphinx test then fails on correct code. In SWE-bench's containers they never do.
+TMP = Path.home() / ".cache/reckon-swe-tmp"
 DIFFS = ROOT.parent / "reckon-swe-diffs"  # private: agents' patches, for regrading
 N_TASKS = 20
 MODELS = {"haiku": ("claude-haiku-5-5", 2.0), "opus": ("claude-opus-5-6", 6.0)}  # model, budget cap (USD)
 MAX_TURNS = 100
+TEST_TIMEOUT_S = 900  # valid tasks are graded in 2 minutes or less
 WALL_S = 3600
 WORKERS = 4
 GIT = ["git", "-c", "user.name=gate", "-c", "user.email=gate@localhost", "-c", "advice.detachedHead=false"]
@@ -65,13 +70,19 @@ def python_for(task: dict) -> str:
 
 # Environments for the four repos the Stretcher A/B adds, from SWE-bench's own specs (v4.1.0, constants/python.py).
 # Differences: sphinx's setup.py pins are given to the installer instead of being edited into the repo, and
-# scikit-learn uses the oldest numpy and scipy with arm64 macOS wheels, built without OpenMP.
+# scikit-learn uses the oldest numpy and scipy with arm64 macOS wheels, built without OpenMP. Packages without a
+# pin are resolved as of CUTOFF, about when SWE-bench built its images: newer docutils, for one, breaks old sphinx.
+CUTOFF = "2024-06-30T00:00:00Z"
 ASTROPY_PINS = ("attrs==23.1.0 exceptiongroup==1.1.3 execnet==2.0.2 hypothesis==6.82.6 iniconfig==2.0.0 numpy==1.25.2 "
                 "packaging==23.1 pluggy==1.3.0 psutil==5.9.5 pyerfa==2.0.0.3 pytest-arraydiff==0.5.0 "
                 "pytest-astropy-header==0.2.2 pytest-astropy==0.10.0 pytest-cov==4.1.0 pytest-doctestplus==1.0.0 "
                 "pytest-filter-subpackage==0.1.2 pytest-mock==3.11.1 pytest-openfiles==0.5.0 pytest-remotedata==0.4.0 "
                 "pytest-xdist==3.3.1 pytest==7.4.0 PyYAML==6.0.1 setuptools==68.0.0 sortedcontainers==2.4.0 "
                 "tomli==2.0.1").split()
+# the pip-installable part of xarray's own ci/requirements/environment.yml, which the spec installs with conda
+XARRAY_EXTRAS = ("bottleneck cftime distributed flox h5netcdf h5py hypothesis matplotlib nc-time-axis netcdf4 numba "
+                 "numbagg numexpr pint pooch pytest-env pytest-xdist scitools-iris seaborn sparse toolz "
+                 "typing_extensions zarr").split()  # not cdms2: it has no build for arm64 macOS
 XARRAY_PINS = ("numpy==1.23.0 packaging==23.1 pandas==1.5.3 pytest==7.4.0 python-dateutil==2.8.2 pytz==2023.3 "
                "six==1.16.0 scipy==1.11.1 setuptools==68.0.0 dask==2022.8.1").split()
 SPHINX_OLD = ["Jinja2<3.0", "markupsafe<=2.0.1", "alabaster<0.7.12", "sphinxcontrib-applehelp<=1.0.7",
@@ -83,17 +94,20 @@ def install(task: dict, box: Path) -> None:
     """Into box/.venv. scikit-learn and astropy compile, which takes minutes."""
     k = kind(task)
     pip = ["uv", "pip", "install", "-q", "-p", str(box / ".venv/bin/python")]
+    if k in ("sphinx", "astropy", "xarray", "scikit-learn", "pylint"):
+        pip += ["--exclude-newer", CUTOFF]
     if k == "sphinx":
         major = int(task["version"].split(".")[0])
-        run([*pip, "-e", ".[test]", "setuptools<70", *(SPHINX_OLD if major < 5 else ["Jinja2==3.0.3"])], box)
+        run([*pip, "-e", ".[test]", "roman", "setuptools<70", *(SPHINX_OLD if major < 5 else ["Jinja2==3.0.3"])], box)
     elif k == "astropy":
         # clang 16 made this warning an error; the compilers this code was written for only warned
         env = {**os.environ, "UV_BUILD_CONSTRAINT": str(box / ".git/build-constraints.txt"),
                "CFLAGS": "-Wno-error=incompatible-function-pointer-types"}
         (box / ".git/build-constraints.txt").write_text("setuptools==68.0.0\n")
-        run([*pip, "-e", ".[test]", *ASTROPY_PINS], box, env=env)
+        run([*pip, *ASTROPY_PINS], box)  # pins first, as the spec does; the repo's own requirements then win
+        run([*pip, "-e", ".[test]"], box, env=env)
     elif k == "xarray":
-        run([*pip, "-e", ".", *XARRAY_PINS], box)
+        run([*pip, "-e", ".", *XARRAY_PINS, *XARRAY_EXTRAS], box)
     elif k == "scikit-learn":
         run([*pip, "numpy==1.23.5", "scipy==1.9.3", "cython==0.29.33", "setuptools==59.8.0", "wheel", "pytest==7.4.0",
              "pandas<2.0.0", "matplotlib<3.9.0", "joblib", "threadpoolctl"], box)
@@ -103,7 +117,9 @@ def install(task: dict, box: Path) -> None:
     else:
         pkgs = {"django": ["-e", "."], "sympy": ["-e", ".", "mpmath==1.3.0", "pytest"],
                 "pytest": ["-e", ".", "hypothesis", "xmlschema", "requests", "mock", "nose", "argcomplete"],
-                "pylint": ["-e", ".", "pytest"]}[k]
+                # py: pytest's own stand-in for it has no py.io, which pytest-benchmark needs. appdirs: pylint
+                # 2.10 starts to depend on it, so a task's fix may import it
+                "pylint": ["-e", ".", "pytest", "py==1.11.0", "appdirs"]}[k]
         if k == "pylint" and (box / "requirements_test_min.txt").exists():
             pkgs += ["-r", "requirements_test_min.txt"]
         run([*pip, *pkgs], box)
@@ -161,9 +177,23 @@ def django_label(test_id: str) -> str | None:
     return cls if cls.endswith("." + name) else f"{cls}.{name}"
 
 
+def run_tests(cmd: list[str], box: Path, env: dict) -> str:
+    """The output of a test run. A run that hangs counts as failed (no output), not as a fault of this harness: it
+    is usually the change under test that made it hang. The whole process group is killed."""
+    p = subprocess.Popen(cmd, cwd=box, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    try:
+        return "".join(p.communicate(timeout=TEST_TIMEOUT_S))  # apart: mixed in, warnings split result lines
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return ""
+
+
 def statuses(task: dict, box: Path, want: list[str] | None = None) -> dict[str, bool]:
     """Pass/fail for every graded test id, or for the ones in `want`."""
-    env = {**os.environ, "PATH": f"{box / '.venv/bin'}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"}
+    env = {**os.environ, "PATH": f"{box / '.venv/bin'}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1",
+           "PYTEST_ADDOPTS": "--color=no"}  # some repos force colour, which the patterns below can't read
     want = ids(task, "FAIL_TO_PASS") + ids(task, "PASS_TO_PASS") if want is None else want
     k = kind(task)
     out: dict[str, bool] = {}
@@ -171,8 +201,7 @@ def statuses(task: dict, box: Path, want: list[str] | None = None) -> dict[str, 
         # whole modules: a test with a docstring is listed by its docstring alone, with no class to select
         labels = sorted({lab.rsplit(".", 2)[0] for t in want if (lab := django_label(t))}) or \
             [f[len("tests/"):-len(".py")].replace("/", ".") for f in test_files(task) if f.endswith(".py")]
-        text = run(["python", "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels], box,
-                   check=False, env=env)
+        text = run_tests(["python", "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels], box, env)
         lines = text.splitlines()
         for i, line in enumerate(lines):
             m = _DJ.match(line)
@@ -187,17 +216,17 @@ def statuses(task: dict, box: Path, want: list[str] | None = None) -> dict[str, 
         return {t: out.get(t if _DJ.match(t) is None else
                            f"{_DJ.match(t).group(1)} ({_DJ.match(t).group(2)})", False) for t in want}
     if k == "sympy":
-        text = run(["python", "bin/test", "-C", "--verbose", *test_files(task)], box, check=False, env=env)
+        text = run_tests(["python", "bin/test", "-C", "--verbose", *test_files(task)], box, env)
         for name, s in re.findall(r"^(test_\w+)\s+(ok|F|E|f|s|X|w)\b", text, re.M):
             out[name] = s in ("ok", "f", "s")
         return {t: out.get(t, False) for t in want}
     # a fresh basetemp: pytest's own suite can leave an unreadable dir in the shared pytest-of-<user>, which
     # then errors every later run at setup (it did, in the gate)
-    tmp = ROOT.parent / "reckon-swe-grade" / box.name  # outside the repo, or inner runs pick up its tox.ini
+    tmp = TMP / "grade" / box.name  # outside the repo, or inner runs pick up its tox.ini
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.parent.mkdir(parents=True, exist_ok=True)  # old pytest makes the basetemp but not its parent
-    text = run(["python", "-m", "pytest", "-rA", "-p", "no:cacheprovider", f"--basetemp={tmp}", *test_files(task)],
-               box, check=False, env=env)
+    text = run_tests(["python", "-m", "pytest", "-rA", "-p", "no:cacheprovider", f"--basetemp={tmp}",
+                      *test_files(task)], box, env)
     for s, node in re.findall(r"^(PASSED|FAILED|ERROR|XFAIL|SKIPPED|XPASS) (.+?)(?: - .*)?$", text, re.M):
         out[node.strip()] = s in ("PASSED", "XFAIL", "SKIPPED")
 

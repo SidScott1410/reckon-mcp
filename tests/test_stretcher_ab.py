@@ -62,7 +62,8 @@ def rows(b_fail=(), b_cost=0.03, escalated=()):
                     "outcome": "opus_only", "tokens": {"claude-opus-5-6": {"output_tokens": 100}}})
         esc = {"outcome": "escalated", "escalation": "check_failed"} if i in escalated else {"outcome": "kept_on_haiku"}
         out.append({**base, "arm": "arm_b_stretcher", "green": i not in b_fail, "tier": "haiku",
-                    "cost_usd": b_cost + (0.7 if i in escalated else 0), "est_baseline_usd": 0.8, "tokens": {}, **esc})
+                    "cost_usd": b_cost + (0.7 if i in escalated else 0), "est_baseline_usd": 0.8,
+                    "est_uncorrected_usd": 1.0, "over_product_caps": i == 0, "tokens": {}, **esc})
     return out
 
 
@@ -72,11 +73,14 @@ def test_report_applies_both_thresholds():
     assert not ab.report(rows(b_fail={3, 4}))["threshold_1_pass_rate"]
     few, many = ab.report(rows(escalated=set(range(7)))), ab.report(rows(escalated=set(range(9))))
     assert few["threshold_2_savings"] and not many["threshold_2_savings"] and not many["success"]
-    assert r["estimate_check"]["off_by"] == pytest.approx(0.8 / 0.7 - 1, abs=1e-4)
+    e = r["estimate_check"]
+    assert e["off_by"] == pytest.approx(0.8 / 0.7 - 1, abs=1e-4) and not e["receipt_must_change"]
+    assert e["uncorrected_off_by"] == pytest.approx(1 / 0.7 - 1, abs=1e-4)
+    assert r["kept_but_over_product_caps"] == ["t0"]
 
 
 def test_no_results_before_every_run_is_in():
-    with pytest.raises(SystemExit, match="no peeking"):
+    with pytest.raises(SystemExit, match="INCOMPLETE: 59 of 60 .*no peeking"):
         ab.report(rows()[:-1])
 
 
@@ -99,3 +103,64 @@ def test_a_paid_run_needs_the_flag(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["x", "run", str(tmp_path / "t.json"), "m", "o"])
     with pytest.raises(SystemExit, match="--paid"):
         ab.main()
+
+
+TASK = {"instance_id": "t1", "repo": "x/sphinx", "problem_statement": "p", "patch": "", "version": "1.0",
+        "test_patch": "diff --git a/test_a.py b/test_a.py\n", "FAIL_TO_PASS": '["test_a.py::test_x"]',
+        "PASS_TO_PASS": "[]"}
+
+
+def test_the_lock_covers_every_module_and_the_task_rows(monkeypatch, tmp_path):
+    assert {"src/reckon_mcp/hooks.py", "src/reckon_mcp/stretcher.py", "evals/swe_gate.py"} <= set(ab.LOCKED)
+    tasks = {i: {**TASK, "instance_id": i} for x in ORDER.values() for i in x}
+    (tmp_path / "ids.json").write_text(ab.json.dumps(ORDER))
+    (tmp_path / "valid.json").write_text(ab.json.dumps(settle()[1]))
+    monkeypatch.setattr(ab, "IDS", tmp_path / "ids.json")
+    monkeypatch.setattr(ab, "LOCK", tmp_path / "lock.json")
+    monkeypatch.setattr(ab, "claude_version", lambda: "2.1")
+    ab.LOCK.write_text(ab.json.dumps(ab.make_lock(tmp_path / "valid.json", tasks)))
+    assert ab.check_lock(tasks)["haiku_context_limit"] == 85_000
+    tasks["s0"] = {**tasks["s0"], "problem_statement": "edited"}
+    with pytest.raises(SystemExit, match="the task rows"):
+        ab.check_lock(tasks)
+
+
+def test_a_hanging_test_run_counts_as_failed_and_is_killed(monkeypatch, tmp_path):
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
+    (tmp_path / "test_a.py").write_text("import time\n\n\ndef test_x():\n    time.sleep(60)\n")
+    monkeypatch.setattr(ab.gate, "TEST_TIMEOUT_S", 2)
+    monkeypatch.setattr(ab.gate, "TMP", tmp_path / "tmp")
+    t0 = time.monotonic()
+    assert ab.gate.statuses(TASK, tmp_path) == {"test_a.py::test_x": False} and time.monotonic() - t0 < 10
+    assert ab.named_check(TASK, tmp_path)[0] is False
+
+
+def play(monkeypatch, tmp_path, run_one):
+    monkeypatch.setattr(ab, "run_one", run_one)
+    monkeypatch.setattr(ab, "WORKERS", 1)
+    chosen = {"single_file": ["s1", "s2"], "multi_file": [], "hard": []}
+    out = tmp_path / "out.jsonl"
+    try:
+        ab.run_all(dict.fromkeys(["s1", "s2"], TASK), tmp_path, out, chosen)
+    finally:
+        kinds = [ab.json.loads(x)["kind"] for x in out.read_text().splitlines()]
+        out.unlink()
+        play.kinds = kinds
+    return kinds
+
+
+def test_an_account_limit_pauses_the_runner_and_drops_nothing(monkeypatch, tmp_path):
+    def limit(*a):
+        raise ab.HarnessError("You've hit your session limit · resets 3pm", 0.1, from_claude=True)
+
+    with pytest.raises(ab.Paused):
+        play(monkeypatch, tmp_path, limit)
+    assert play.kinds == ["paused"]
+
+
+def test_other_faults_are_retried_once_then_dropped(monkeypatch, tmp_path):
+    def fault(*a):
+        raise ab.HarnessError("grading: authentication module broke", 0.1)
+
+    assert play(monkeypatch, tmp_path, fault) == ["harness_failure", "harness_failure", "dropped"] * 6

@@ -1,14 +1,14 @@
 """The Rate-Limit Stretcher A/B (evals/registrations/2026-12-22_stretcher_protocol.md).
 
     python evals/stretcher_ab.py validate TASKS.json MIRRORS VALID.json     free: gold patches only, no model
-    python evals/stretcher_ab.py lock VALID.json                            free: writes the code lock
+    python evals/stretcher_ab.py lock TASKS.json VALID.json                 free: writes the code lock
     python evals/stretcher_ab.py run TASKS.json MIRRORS OUT.jsonl --paid    30 tasks x 2 arms, then the probe
     python evals/stretcher_ab.py report OUT.jsonl                           only once every run is in
 
 TASKS.json holds the SWE-bench rows for the ids in 2026-12-22_stretcher_tasks.json. `run` refuses to start if any
-locked file, the task list or the Claude Code version differs from the lock. While it runs it prints progress and
-total spend, never results. OUT.jsonl holds counts and outcomes; transcript paths and free text go to
-OUT.private.jsonl, which stays on this machine.
+locked file, a task's content or the Claude Code version differs from the lock. After a pause, the same command
+carries on. While it runs it prints progress and total spend, never results. OUT.jsonl holds counts and outcomes;
+transcript paths and free text go to OUT.private.jsonl, which stays on this machine.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -39,10 +40,9 @@ from reckon_mcp.router import MODEL, classify_task_tier  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 REG = REPO / "evals/registrations"
 IDS, LOCK = REG / "2026-12-22_stretcher_tasks.json", REG / "2026-12-22_stretcher_lock.json"
-LOCKED = ["src/reckon_mcp/router.py", "src/reckon_mcp/stretcher.py", "src/reckon_mcp/plateau.py",
-          "src/reckon_mcp/ledger.py", "src/reckon_mcp/healer.py", "src/reckon_mcp/pricing.py",
-          "src/reckon_mcp/server.py", "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md",
-          "evals/stretcher_ab.py", "evals/swe_gate.py", "evals/registrations/2026-12-22_stretcher_tasks.json"]
+LOCKED = [*sorted(str(p.relative_to(REPO)) for p in (REPO / "src/reckon_mcp").glob("*.py")),
+          "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md", "evals/stretcher_ab.py", "evals/swe_gate.py",
+          "evals/plateau_miner.py", "evals/registrations/2026-12-22_stretcher_tasks.json"]
 SEED = 20261223
 STRATA = {"single_file": 10, "multi_file": 10, "hard": 10}
 PROBE = {"single_file": 4, "multi_file": 3, "hard": 3}
@@ -51,6 +51,7 @@ NAMED = 10  # the prompt names at most this many failing tests, and the Stretche
 OPUS = MODEL["opus"]
 LIMITS = {"haiku": stretcher.Limits(100, 2.0, 3600), "sonnet": stretcher.Limits(100, 4.0, 3600),
           "opus": stretcher.Limits(100, 6.0, 3600)}
+PRODUCT = stretcher.Limits()  # what stretch_delegate uses; the caps above are the gates'
 WORST = {"arm_a_opus": 6.0, "arm_b_stretcher": 10.0, "probe": 8.0}  # the most one run can cost under its caps
 BUDGET = 60.0
 WORKERS = 4
@@ -71,12 +72,13 @@ def check_task(task: dict, mirrors: Path) -> dict:
         t0 = time.time()
         after = gate.statuses(task, box)
         took = round(time.time() - t0, 1)
+        named, _ = named_check(task, box)  # else every worker on this task would be escalated, whatever it did
         f2p, p2p = gate.ids(task, "FAIL_TO_PASS"), gate.ids(task, "PASS_TO_PASS")
         ok = (not all(before[t] for t in f2p) and all(before[t] for t in p2p) and all(after.values())
-              and took <= MAX_GRADE_S)
+              and named and took <= MAX_GRADE_S)
         return {"ok": ok, "head": head, "f2p_red_before": sum(not before[t] for t in f2p), "f2p": len(f2p),
                 "p2p_green_before": sum(before[t] for t in p2p), "p2p": len(p2p), "green_after": sum(after.values()),
-                "graded": len(after), "grade_s": took}
+                "graded": len(after), "named_check": named, "grade_s": took}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)[-300:]}
     finally:
@@ -129,19 +131,31 @@ def claude_version() -> str:
     return subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.split()[0]
 
 
-def make_lock(valid: Path) -> dict:
+def rows_sha(tasks: dict[str, dict], ids: list[str]) -> str:
+    """Of the SWE-bench rows themselves: the prompts, tests and patches of the chosen tasks."""
+    return hashlib.sha256(json.dumps([tasks[i] for i in sorted(ids)], sort_keys=True).encode()).hexdigest()
+
+
+def make_lock(valid: Path, tasks: dict[str, dict]) -> dict:
     chosen, todo = pick(json.loads(IDS.read_text()), json.loads(valid.read_text()))
     if todo or sum(map(len, chosen.values())) != sum(STRATA.values()):
         raise SystemExit("validation isn't finished: there aren't 30 valid tasks")
     return {"files": {f: sha(REPO / f) for f in LOCKED}, "claude_code": claude_version(), "models": MODEL,
-            "limits": {k: vars(v) for k, v in LIMITS.items()}, "flat_cycles": stretcher.FLAT_CYCLES, "tasks": chosen}
+            "limits": {k: vars(v) for k, v in LIMITS.items()}, "flat_cycles": stretcher.FLAT_CYCLES,
+            "haiku_context_limit": stretcher.context_limit(MODEL["haiku"]), "calibration": stretcher.CALIBRATION,
+            "task_rows": rows_sha(tasks, [i for x in chosen.values() for i in x]), "tasks": chosen}
 
 
-def check_lock() -> dict:
+def check_lock(tasks: dict[str, dict]) -> dict:
     lock = json.loads(LOCK.read_text())
     wrong = [f for f, h in lock["files"].items() if sha(REPO / f) != h]
     if lock["claude_code"] != claude_version():
         wrong.append(f"Claude Code is {claude_version()}, locked at {lock['claude_code']}")
+    chosen = [i for x in lock["tasks"].values() for i in x]
+    if not set(chosen) <= set(tasks) or rows_sha(tasks, chosen) != lock["task_rows"]:
+        wrong.append("the task rows")
+    if new := sorted(set(LOCKED) - set(lock["files"])):
+        wrong.append(f"files that aren't in the lock: {new}")
     if wrong:
         raise SystemExit(f"not what was locked: {wrong}. A change needs a dated amendment and a new lock.")
     return lock
@@ -153,9 +167,18 @@ def check_lock() -> dict:
 class HarnessError(RuntimeError):
     """The run died for a reason outside the model."""
 
-    def __init__(self, msg: str, cost: float = 0.0) -> None:
+    def __init__(self, msg: str, cost: float = 0.0, from_claude: bool = False) -> None:
         super().__init__(msg)
-        self.cost = cost
+        self.cost, self.from_claude = cost, from_claude
+
+
+class Paused(RuntimeError):
+    """A usage limit, billing or sign-in problem: every other run would fail too, so none should be started."""
+
+
+ACCOUNT = re.compile(r"(?:usage|session|weekly|5-hour|rate|spend\w*|opus) limit|limit reached|hit your .{0,20}limit"
+                     r"|credit balance|billing|invalid api key|authenticat\w+|/login"
+                     r"|not logged in|\b(?:401|403|429)\b", re.I)
 
 
 def tokens(runs: list[stretcher.WorkerRun]) -> dict[str, dict[str, int]]:
@@ -176,8 +199,10 @@ def named_check(task: dict, box: Path) -> tuple[bool, str]:
 
 
 def box_env(box: Path) -> dict:
+    tmp = gate.TMP / "run" / box.name  # one per run, so no arm can see another's leftovers
+    tmp.mkdir(parents=True, exist_ok=True)
     return {"PATH": f"{box / '.venv/bin'}:{os.environ['PATH']}", "VIRTUAL_ENV": str(box / ".venv"),
-            "DISABLE_AUTOUPDATER": "1"}
+            "DISABLE_AUTOUPDATER": "1", "TMPDIR": str(tmp)}
 
 
 def opus(prompt: str, box: Path, extra: list[str] | None = None, allowed: list[str] | None = None,
@@ -197,12 +222,25 @@ def run_b(task: dict, box: Path) -> tuple[list[stretcher.WorkerRun], dict]:
     info = {"tier": d.tier, "routing_reason": d.reason}
     if d.tier == "opus":
         return [opus(text, box)], {**info, "outcome": "routed_to_opus"}
-    a = stretcher.attempt(text, box, d.model, LIMITS[d.tier], lambda: named_check(task, box), allowed=gate.ALLOWED,
-                          denied=gate.DENIED, env=box_env(box))
+    broken: list[str] = []
+
+    def check() -> tuple[bool, str]:
+        try:
+            return named_check(task, box)
+        except Exception as exc:  # noqa: BLE001  a fault of the harness, reported below with what was spent
+            broken.append(str(exc))
+            return False, ""
+
+    a = stretcher.attempt(text, box, d.model, LIMITS[d.tier], check, allowed=gate.ALLOWED, denied=gate.DENIED,
+                          env=box_env(box))
     info |= {"worker_usd": a.run.cost_usd, "worker_turns": a.run.turns, "worker_wall_s": a.run.wall_s,
-             "est_baseline_usd": round(a.run.priced_at(OPUS), 6)}
-    if a.reason == "worker_error":
-        raise HarnessError(a.detail, a.run.cost_usd)
+             "est_baseline_usd": round(stretcher.estimate(a.run, OPUS), 6),
+             "est_uncorrected_usd": round(a.run.priced_at(OPUS), 6),
+             "over_product_caps": a.run.turns > PRODUCT.turns or a.run.cost_usd > PRODUCT.usd
+             or a.run.wall_s > PRODUCT.wall_s}
+    if a.reason == "worker_error" or broken:
+        raise HarnessError(a.detail if not broken else f"the check: {broken[0]}", a.run.cost_usd,
+                           from_claude=not broken)
     if a.status == "solved":
         return [a.run], {**info, "outcome": f"kept_on_{d.tier}"}
     b = opus(f"{text}\n\n{stretcher.handoff(a)}", box)
@@ -240,7 +278,7 @@ def run_one(task: dict, stratum: str, arm: str, mirrors: Path) -> tuple[dict, di
         runs, info = RUNNERS[arm](task, box)
         cost = sum(r.cost_usd for r in runs) + (info["worker_usd"] if arm == "probe" else 0.0)
         if dead := next((r for r in runs if r.stop == "worker_error"), None):
-            raise HarnessError(dead.detail, cost)
+            raise HarnessError(dead.detail, cost, from_claude=True)
         try:
             g = gate.grade(task, box, head, gate.DIFFS / f"ab-{arm}-{iid}.diff")
         except Exception as exc:  # noqa: BLE001
@@ -254,6 +292,7 @@ def run_one(task: dict, stratum: str, arm: str, mirrors: Path) -> tuple[dict, di
                    "transcripts": [str(p) for r in runs for p in stretcher.transcripts_of(r.session_id)]}
         return row, private
     finally:
+        shutil.rmtree(gate.TMP / "run" / box.name, ignore_errors=True)
         if (box / ".reckon-dogfood").exists():
             shutil.rmtree(box, ignore_errors=True)
 
@@ -298,6 +337,7 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
     failed = Counter((r["instance_id"], r["arm"]) for r in rows if r["kind"] == "harness_failure")
     purse, lock = Purse(sum(r["cost_usd"] for r in rows)), threading.Lock()
     jobs = [j for j in schedule(chosen) if (j[0], j[2]) not in have]
+    paused = threading.Event()
 
     def save(row: dict, private: dict | None = None) -> None:
         with lock:
@@ -310,6 +350,8 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
     def job(j: tuple[str, str, str]) -> None:
         iid, stratum, arm = j
         while True:
+            if paused.is_set():
+                return
             if not purse.take(WORST[arm]):
                 print(f"budget: {iid} {arm} not started", flush=True)
                 return
@@ -322,9 +364,14 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
                 return
             except Exception as exc:  # noqa: BLE001
                 cost = getattr(exc, "cost", 0.0)
+                base = {"instance_id": iid, "stratum": stratum, "arm": arm}
+                if isinstance(exc, HarnessError) and exc.from_claude and ACCOUNT.search(str(exc)):
+                    paused.set()
+                    save({"kind": "paused", **base, "cost_usd": cost}, {**base, "error": str(exc)[:600]})
+                    print(f"paused at {iid} {arm}, an account limit or sign-in problem: {str(exc)[:200]}", flush=True)
+                    return
                 failed[iid, arm] += 1
                 again = failed[iid, arm] < 2
-                base = {"instance_id": iid, "stratum": stratum, "arm": arm}
                 save({"kind": "harness_failure", **base, "cost_usd": cost}, {**base, "error": str(exc)[:600]})
                 print(f"harness failure {failed[iid, arm]}: {iid} {arm}", flush=True)
                 if not again:
@@ -336,6 +383,8 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
 
     with ThreadPoolExecutor(WORKERS) as pool:
         list(pool.map(job, jobs))
+    if paused.is_set():
+        raise Paused("stopped early. Run the same command again to carry on; finished runs are kept.")
 
 
 # ---- report -----------------------------------------------------------------------------------------
@@ -352,7 +401,9 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
     gone = sorted({r["instance_id"] for r in rows if r["kind"] == "dropped" and r["arm"] in ARMS})
     ids = {i for i, arm in runs if arm in ARMS} - set(gone)
     if len(ids) + len(gone) < n_tasks or any((i, arm) not in runs for i in ids for arm in ARMS):
-        raise SystemExit("not every run is in. No results until they are (protocol: no peeking).")
+        n, usd = sum((r["kind"] == "run" and r["arm"] in ARMS) for r in rows), sum(r["cost_usd"] for r in rows)
+        raise SystemExit(f"INCOMPLETE: {n} of {2 * n_tasks} runs are in, ${usd:.2f} spent. "
+                         "No results until they all are (protocol: no peeking).")
     a, b = ({i: runs[i, arm] for i in sorted(ids)} for arm in ARMS)
     cost = {n: round(sum(r["cost_usd"] for r in x.values()), 4) for n, x in zip(ARMS, (a, b), strict=True)}
     solved = {n: sum(r["green"] for r in x.values()) for n, x in zip(ARMS, (a, b), strict=True)}
@@ -363,6 +414,7 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
     void = len(gone) > MAX_DROPPED
     kept = [i for i in b if b[i]["outcome"].startswith("kept_on")]
     est, real = sum(b[i]["est_baseline_usd"] for i in kept), sum(a[i]["cost_usd"] for i in kept)
+    raw = sum(b[i]["est_uncorrected_usd"] for i in kept)
 
     def opus_tokens(x: dict) -> dict:
         c: Counter = Counter()
@@ -390,7 +442,11 @@ def report(rows: list[dict], n_tasks: int = 30) -> dict:
         "mcnemar_p": round(mcnemar(len(only_a), len(only_b)), 4), "only_opus_arm": only_a, "only_stretcher_arm": only_b,
         "estimate_check": {"tasks": len(kept), "est_usd": round(est, 4), "arm_a_usd": round(real, 4),
                            "off_by": round(est / real - 1, 4) if real else None,
+                           "receipt_must_change": bool(real) and abs(est / real - 1) > 0.25,
+                           "uncorrected_usd": round(raw, 4),
+                           "uncorrected_off_by": round(raw / real - 1, 4) if real else None,
                            "per_task": {i: round(b[i]["est_baseline_usd"] / a[i]["cost_usd"], 3) for i in kept}},
+        "kept_but_over_product_caps": [i for i in kept if b[i]["over_product_caps"]],
         "probe": {"tasks": len(probe), "solved": sum(r["green"] for r in probe),
                   "delegated": sum(r["outcome"] == "delegated" for r in probe),
                   "cost_usd": round(sum(r["cost_usd"] for r in probe), 4),
@@ -407,18 +463,18 @@ def main() -> int:
     if mode == "report":
         print(json.dumps(report([json.loads(x) for x in Path(args[1]).read_text().splitlines()]), indent=1))
         return 0
+    tasks = {t["instance_id"]: t for t in json.loads(Path(args[1]).read_text())}
     if mode == "lock":
-        LOCK.write_text(json.dumps(make_lock(Path(args[1])), indent=1) + "\n")
+        LOCK.write_text(json.dumps(make_lock(Path(args[2]), tasks), indent=1) + "\n")
         print(LOCK.read_text())
         return 0
-    tasks = {t["instance_id"]: t for t in json.loads(Path(args[1]).read_text())}
     if mode == "validate":
         validate(tasks, Path(args[2]), Path(args[3]))
         return 0
     if mode == "run":
         if "--paid" not in sys.argv:
             raise SystemExit("this spends real money (about $25-35, at most $60). Add --paid to go ahead.")
-        run_all(tasks, Path(args[2]), Path(args[3]), check_lock()["tasks"])
+        run_all(tasks, Path(args[2]), Path(args[3]), check_lock(tasks)["tasks"])
         return 0
     raise SystemExit(__doc__)
 
