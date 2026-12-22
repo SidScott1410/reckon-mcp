@@ -172,3 +172,16 @@ Results are in [stretcher_validation_2026-12-22.json](../results/stretcher_valid
 fallback. At least five of the rejected tasks failed on this machine's environments (missing or incompatible Python
 packages), not on the task. They were replaced as the rule says, and no recipe was changed after validation
 began. A result from this list says little about hard tasks.
+
+**2. 2026-12-22, before any paid run and before any recipe was changed. Repairing the hard-task environments.**
+
+Written because amendment 1's list has only 3 hard tasks. No model has seen any of the 30 tasks.
+
+- *What may change.* Which packages, versions and build steps `swe_gate.py` uses for sphinx, astropy, xarray and
+  scikit-learn. A recipe applies to a whole repo or a version range, never to one task.
+- *What may not change.* The tasks, their tests, the grading, the validation rule, the 120 s limit, the order of the
+  lists, the arms and the thresholds. No failing test is skipped or excused.
+- *Then.* All 11 hard tasks are validated again with the final recipes, including the 3 that passed. The first 10
+  valid ones in list order are used, and `hard_fallback` fills any gap, as before. The single-file and multi-file
+  lists stay as they are.
+- *After that,* a new code lock replaces the one above. The old one stays in git history.
