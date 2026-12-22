@@ -126,10 +126,49 @@ runner stops at **$60** and reports the test as incomplete.
 
 ## Code lock
 
-*To be filled in by a separate commit before the first paid run: sha256 of `router.py`, `stretcher.py`,
-`plateau.py`, `ledger.py`, `healer.py`, `SKILL.md` and `stretcher_ab.py`; the Sonnet model id; the Claude
-Code version; and the 30 validated task ids.*
+Filled in on 2026-12-22, after the code was built and before any paid run. Full hashes are in
+[2026-12-22_stretcher_lock.json](2026-12-22_stretcher_lock.json). `stretcher_ab.py run` refuses to start if any of them differs.
+
+| File | sha256 starts |
+|---|---|
+| `src/reckon_mcp/router.py` | `05e8c4cc818f` |
+| `src/reckon_mcp/stretcher.py` | `084cb6874464` |
+| `src/reckon_mcp/plateau.py` | `c88228e2123c` |
+| `src/reckon_mcp/ledger.py` | `bb69a097f1e3` |
+| `src/reckon_mcp/healer.py` | `043128502bc7` |
+| `src/reckon_mcp/pricing.py` | `03806bf75f28` |
+| `src/reckon_mcp/server.py` | `c699b7212751` |
+| `src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md` | `dca864181212` |
+| `evals/stretcher_ab.py` | `a598a959dbc3` |
+| `evals/swe_gate.py` | `eae70c607086` |
+| `evals/registrations/2026-12-22_stretcher_tasks.json` | `74f9eb7a19d9` |
+
+Claude Code 2.1.354. Sonnet is `claude-sonnet-5-6`, capped at $4 a session. The router was developed only on
+the 40 gate prompts and hasn't been run on the 30 tasks below.
+
+| Stratum | Tasks |
+|---|---|
+| single_file | django-15382, django-12039, django-11087, pytest-7490, django-11265, django-15280, django-12663, sympy-24066, django-11292, sympy-12419 |
+| multi_file | sympy-13091, sympy-17318, django-15561, django-15103, pylint-4604, django-14170, django-13121, pytest-5840, django-11333, sympy-19783 |
+| hard | astropy-13579, sphinx-9229, sphinx-9461 |
+| large medium (fallback) | sympy-24443, django-15554, django-11551, sympy-14531, django-10973, sympy-21596, sympy-15976 |
+
+42 tasks were checked and 12 failed: django-11532, pylint-6386, pylint-4661, sphinx-8548, xarray-3993, astropy-14369, sphinx-7590, xarray-6992, scikit-learn-25102, astropy-13398, pylint-6528, sphinx-11510.
+Results are in [stretcher_validation_2026-12-22.json](../results/stretcher_validation_2026-12-22.json).
 
 ## Amendments
 
-None.
+**1. 2026-12-22, before any paid run. A correction and two clarifications; no threshold changes.**
+
+- *Wrong number.* "On the gates that gave $28.83 against a measured $27.99" used simplified cache pricing. With the
+  prices the product uses, the estimate is **$34.76**, 24% too high. That is already close to the 25% limit set
+  above, so the receipt may well have to change.
+- *MCP servers.* Every session in both arms runs with `--strict-mcp-config`, so personal connectors can't add cost to
+  either arm. The gates didn't do this.
+- *Budget stop.* A run starts only if its caps can't take the total past $60, so the test can stop with less than
+  $60 spent.
+
+**The hard stratum is mostly not hard.** Only 3 of its 10 tasks are rated hard, and the other 7 are the registered
+fallback. At least five of the rejected tasks failed on this machine's environments (missing or incompatible Python
+packages), not on the task. They were replaced as the rule says, and no recipe was changed after validation
+began. A result from this list says little about hard tasks.
