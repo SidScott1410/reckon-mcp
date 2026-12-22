@@ -126,34 +126,44 @@ runner stops at **$60** and reports the test as incomplete.
 
 ## Code lock
 
-Filled in on 2026-12-22, after the code was built and before any paid run. Full hashes are in
-[2026-12-22_stretcher_lock.json](2026-12-22_stretcher_lock.json). `stretcher_ab.py run` refuses to start if any of them differs.
+Second lock, 2026-12-22, after amendments 2 to 6 and before any paid run. It replaces the first one, which is in git
+history (commit `6a02824`). Full hashes are in [2026-12-22_stretcher_lock.json](2026-12-22_stretcher_lock.json).
+`stretcher_ab.py run` refuses to start if any file, a task's content or the Claude Code version differs.
 
 | File | sha256 starts |
 |---|---|
-| `src/reckon_mcp/router.py` | `05e8c4cc818f` |
-| `src/reckon_mcp/stretcher.py` | `084cb6874464` |
-| `src/reckon_mcp/plateau.py` | `c88228e2123c` |
-| `src/reckon_mcp/ledger.py` | `bb69a097f1e3` |
+| `src/reckon_mcp/__init__.py` | `ef42e2b2934e` |
+| `src/reckon_mcp/brief.py` | `6068f360ba11` |
 | `src/reckon_mcp/healer.py` | `043128502bc7` |
+| `src/reckon_mcp/hooks.py` | `736e6436719e` |
+| `src/reckon_mcp/ledger.py` | `bb69a097f1e3` |
+| `src/reckon_mcp/placement.py` | `c5d0c6c0c9a3` |
+| `src/reckon_mcp/plateau.py` | `c88228e2123c` |
 | `src/reckon_mcp/pricing.py` | `03806bf75f28` |
-| `src/reckon_mcp/server.py` | `c699b7212751` |
-| `src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md` | `dca864181212` |
-| `evals/stretcher_ab.py` | `a598a959dbc3` |
-| `evals/swe_gate.py` | `eae70c607086` |
+| `src/reckon_mcp/router.py` | `05e8c4cc818f` |
+| `src/reckon_mcp/routing.py` | `22c8b327bf57` |
+| `src/reckon_mcp/server.py` | `c86da669a019` |
+| `src/reckon_mcp/shadow.py` | `d50baa9a3b74` |
+| `src/reckon_mcp/stretcher.py` | `d8b1ea2bb976` |
+| `src/reckon_mcp/synthetic.py` | `eaadaf0de556` |
+| `src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md` | `ba6046d4b681` |
+| `evals/stretcher_ab.py` | `1ed2f2e495ea` |
+| `evals/swe_gate.py` | `06c459c9d453` |
+| `evals/plateau_miner.py` | `3cbd2c94c7a0` |
 | `evals/registrations/2026-12-22_stretcher_tasks.json` | `74f9eb7a19d9` |
+| the 30 task rows | `086ef4789f5d` |
 
-Claude Code 2.1.354. Sonnet is `claude-sonnet-5-6`, capped at $4 a session. The router was developed only on
-the 40 gate prompts and hasn't been run on the 30 tasks below.
+Claude Code 2.1.354. Sonnet is `claude-sonnet-5-6`, capped at $4 a session. Haiku workers are handed back at
+85,000 prompt tokens. The savings estimate is multiplied by 0.80.
 
 | Stratum | Tasks |
 |---|---|
 | single_file | django-15382, django-12039, django-11087, pytest-7490, django-11265, django-15280, django-12663, sympy-24066, django-11292, sympy-12419 |
-| multi_file | sympy-13091, sympy-17318, django-15561, django-15103, pylint-4604, django-14170, django-13121, pytest-5840, django-11333, sympy-19783 |
-| hard | astropy-13579, sphinx-9229, sphinx-9461 |
-| large medium (fallback) | sympy-24443, django-15554, django-11551, sympy-14531, django-10973, sympy-21596, sympy-15976 |
+| multi_file | sympy-13091, sympy-17318, pylint-6386, django-15561, pylint-4661, django-15103, pylint-4604, django-14170, django-13121, pytest-5840 |
+| hard | astropy-13579, sphinx-8548, sphinx-9229, sphinx-7590, sphinx-9461, scikit-learn-25102, astropy-13398, sphinx-11510 |
+| large medium (fallback) | sympy-24443, django-15554 |
 
-42 tasks were checked and 12 failed: django-11532, pylint-6386, pylint-4661, sphinx-8548, xarray-3993, astropy-14369, sphinx-7590, xarray-6992, scikit-learn-25102, astropy-13398, pylint-6528, sphinx-11510.
+35 tasks were checked and 5 failed: django-11532, xarray-3993, astropy-14369, xarray-6992, pylint-6528.
 Results are in [stretcher_validation_2026-12-22.json](../results/stretcher_validation_2026-12-22.json).
 
 ## Amendments
@@ -253,3 +263,13 @@ The arms, the prompts, the thresholds and the order of the task lists don't chan
 - The code lock covers every module of the package and the content of the 30 task rows, not only their ids.
 - Also reported: how many tasks were kept on a worker that went past the product's own caps (40 turns, $0.50, 15
   minutes), which are lower than the caps here.
+
+**6. 2026-12-22, before any paid run. The final task pool.**
+
+- **8 hard tasks and 2 fallbacks**, against 3 and 7 in the first lock. The rejected hard tasks are xarray-3993,
+  xarray-6992 and astropy-14369, for the reasons in amendments 4 and 5. Installing `iris` didn't change xarray-6992.
+- The multi-file list gained pylint-6386 and pylint-4661 and lost django-11333 and sympy-19783. pylint-6528 is still
+  rejected: 15 tests that should already pass fail with and without the fix. The cause wasn't found.
+- 5 of the 8 hard tasks are from sphinx, so the hard stratum is narrower than its number suggests.
+- *The router has seen one of the 30.* A dry run of the harness with a scripted fake model sent sphinx-11510 through
+  it, and it answered Sonnet. The router wasn't changed afterwards. No real model has seen any of the 30.

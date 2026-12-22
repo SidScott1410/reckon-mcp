@@ -1,15 +1,23 @@
 {
  "files": {
-  "src/reckon_mcp/router.py": "05e8c4cc818f11d6904ea256de27aa1b0123d77ccfb741f857f48fb2837bb823",
-  "src/reckon_mcp/stretcher.py": "084cb6874464abc4b19584b2a07270b62a596549fd94f19bd243c03d03bf6695",
-  "src/reckon_mcp/plateau.py": "c88228e2123c280a4d073bd42912f5644858d2ec5a534d124b1020847827b90e",
-  "src/reckon_mcp/ledger.py": "bb69a097f1e300ae59e8aebf1ebf720e9219f2c1265f80eec607d897b42e9948",
+  "src/reckon_mcp/__init__.py": "ef42e2b2934eec58b84502558fc8d4d011501325331716752d8d017759a086f9",
+  "src/reckon_mcp/brief.py": "6068f360ba114e20632acf73ffc576190bb9391809ac48f8f85b155358cb23dd",
   "src/reckon_mcp/healer.py": "043128502bc7c83d94099d6a77e3753946ff2e16339c8b00cc6e451ca424e89c",
+  "src/reckon_mcp/hooks.py": "736e6436719efd2a3dad75ea323a8b1451466fa78f950ba462f426c43695f3da",
+  "src/reckon_mcp/ledger.py": "bb69a097f1e300ae59e8aebf1ebf720e9219f2c1265f80eec607d897b42e9948",
+  "src/reckon_mcp/placement.py": "c5d0c6c0c9a35b46e03fdfc77957ff76b8728ff4670409601502649947db3356",
+  "src/reckon_mcp/plateau.py": "c88228e2123c280a4d073bd42912f5644858d2ec5a534d124b1020847827b90e",
   "src/reckon_mcp/pricing.py": "03806bf75f28a75731fac6440e3c0ac1224f39e1f03f2fed2643b20ca22bce6f",
-  "src/reckon_mcp/server.py": "c699b7212751bdcda981ae4cb380797bc79e3cdc94b5af2469a6bef8c4877620",
-  "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md": "dca86418121278f69ea67d04d177e4dcae923205c968172a9d5b330201ad8355",
-  "evals/stretcher_ab.py": "a598a959dbc338de4c1a08e91d3f2acffbb5b80ac10a4d35d1dbb6fdc7150ead",
-  "evals/swe_gate.py": "eae70c607086992c304aced0c24ebfe0057f86c550be5af37c66691d37c9b58e",
+  "src/reckon_mcp/router.py": "05e8c4cc818f11d6904ea256de27aa1b0123d77ccfb741f857f48fb2837bb823",
+  "src/reckon_mcp/routing.py": "22c8b327bf57957b090b5d95f7946e16816e4e5ef4dd969cbde7041aaa216127",
+  "src/reckon_mcp/server.py": "c86da669a0195b2dbc26edbb3e1d0111537102619791f8e52430f5d0a182433d",
+  "src/reckon_mcp/shadow.py": "d50baa9a3b745bdeac8c41fc1ca2548f6aed51292db8024e9b0bfdc25e1c67ab",
+  "src/reckon_mcp/stretcher.py": "d8b1ea2bb976b35705e57c31e9df7b66f4fec7f2fc63fe6550ea125f24865c4b",
+  "src/reckon_mcp/synthetic.py": "eaadaf0de556f44ad6345b62e0e2b031978a00759d8cff5d4743b2366d51b362",
+  "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md": "ba6046d4b681f27b69603b0d8dc94859fc047f208f1788a8f60a1f3629895998",
+  "evals/stretcher_ab.py": "1ed2f2e495ea2d499e5f9edeb6ebb31ab0436071e5f51062c567762227488928",
+  "evals/swe_gate.py": "06c459c9d45382f87189d5f5a9dec2790bb1d081d70db25e8c48201cc702400f",
+  "evals/plateau_miner.py": "3cbd2c94c7a009cd9ded0143bf949063c038a3881d6c93b3f02a55e058644989",
   "evals/registrations/2026-12-22_stretcher_tasks.json": "74f9eb7a19d9f1a1f4f7b767e3224356168969825fe14d44020b9025a67cedda"
  },
  "claude_code": "2.1.354",
@@ -36,6 +44,9 @@
   }
  },
  "flat_cycles": 2,
+ "haiku_context_limit": 85000,
+ "calibration": 0.8,
+ "task_rows": "086ef4789f5d440cca3cf63d3b62dd30b621f203dc447c1aa64f4174915dbe0a",
  "tasks": {
   "single_file": [
    "django__django-15382",
@@ -52,28 +63,28 @@
   "multi_file": [
    "sympy__sympy-13091",
    "sympy__sympy-17318",
+   "pylint-dev__pylint-6386",
    "django__django-15561",
+   "pylint-dev__pylint-4661",
    "django__django-15103",
    "pylint-dev__pylint-4604",
    "django__django-14170",
    "django__django-13121",
-   "pytest-dev__pytest-5840",
-   "django__django-11333",
-   "sympy__sympy-19783"
+   "pytest-dev__pytest-5840"
   ],
   "hard": [
    "astropy__astropy-13579",
+   "sphinx-doc__sphinx-8548",
    "sphinx-doc__sphinx-9229",
-   "sphinx-doc__sphinx-9461"
+   "sphinx-doc__sphinx-7590",
+   "sphinx-doc__sphinx-9461",
+   "scikit-learn__scikit-learn-25102",
+   "astropy__astropy-13398",
+   "sphinx-doc__sphinx-11510"
   ],
   "large_medium": [
    "sympy__sympy-24443",
-   "django__django-15554",
-   "django__django-11551",
-   "sympy__sympy-14531",
-   "django__django-10973",
-   "sympy__sympy-21596",
-   "sympy__sympy-15976"
+   "django__django-15554"
   ]
  }
 }

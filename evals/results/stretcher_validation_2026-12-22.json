@@ -1,457 +1,422 @@
 {
  "django__django-15382": {
   "ok": true,
-  "head": "d35d542635bb21fd987f2f9e46a7eb1b42e5a62f",
+  "head": "1f4a44bd8f2eb24f680b9a79c7d93d4988143534",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 161,
   "p2p": 161,
   "green_after": 162,
   "graded": 162,
-  "grade_s": 0.6
+  "named_check": true,
+  "grade_s": 1.1
  },
  "django__django-12039": {
   "ok": true,
-  "head": "fd0142ebd60f3da3472f9b5597f56b56ad684429",
+  "head": "e8e7773bd328b282da4f7058100d73f0c7680a95",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 11,
   "p2p": 11,
   "green_after": 12,
   "graded": 12,
-  "grade_s": 0.6
+  "named_check": true,
+  "grade_s": 0.9
  },
  "django__django-11087": {
   "ok": true,
-  "head": "3d0f8ff5d6df1ab33332dfe14955f3c5707be681",
+  "head": "45c738787af14d871aa2a7b50aa942888f08440f",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 41,
   "p2p": 41,
   "green_after": 42,
   "graded": 42,
-  "grade_s": 0.9
+  "named_check": true,
+  "grade_s": 1.4
  },
  "pytest-dev__pytest-7490": {
   "ok": true,
-  "head": "d0bc49141474b59a5f68abdb7ffa3183b7ea071f",
+  "head": "60a4f1d899d2441ae6dad68415064d8845dd3879",
   "f2p_red_before": 2,
   "f2p": 2,
   "p2p_green_before": 78,
   "p2p": 78,
   "green_after": 80,
   "graded": 80,
-  "grade_s": 2.6
+  "named_check": true,
+  "grade_s": 4.1
  },
  "django__django-11265": {
   "ok": true,
-  "head": "97d93d8a3dcc876a388d85df50497ae55007cee1",
+  "head": "2173ceaf9620c631813ad20fa45df7f264cfcd72",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 30,
   "p2p": 30,
   "green_after": 31,
   "graded": 31,
-  "grade_s": 0.6
+  "named_check": true,
+  "grade_s": 0.8
  },
  "django__django-15280": {
   "ok": true,
-  "head": "25eae15992ba49b60d616ccdf2fd0ef76b32242c",
+  "head": "2472492b17b8d02057c660210162a27a2b89dc33",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 85,
   "p2p": 85,
   "green_after": 86,
   "graded": 86,
-  "grade_s": 0.8
+  "named_check": true,
+  "grade_s": 1.0
  },
  "django__django-12663": {
   "ok": true,
-  "head": "e324e6b348cdd1cbc08369d27f5051b498ae4a8f",
+  "head": "9d3dc0a338b7558de3dab6d5b973751304571394",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 135,
   "p2p": 135,
   "green_after": 136,
   "graded": 136,
-  "grade_s": 0.7
+  "named_check": true,
+  "grade_s": 0.9
  },
  "sympy__sympy-24066": {
   "ok": true,
-  "head": "937cd4d58818675131e49ea0555ba4290f208159",
+  "head": "44a890aa25ff10751edadde64b95566ec8eb6f84",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 30,
   "p2p": 30,
   "green_after": 31,
   "graded": 31,
-  "grade_s": 2.8
+  "named_check": true,
+  "grade_s": 3.4
  },
  "django__django-11292": {
   "ok": true,
-  "head": "928ffc6288b8b3e6635247b6d808b176ad499478",
+  "head": "46360077d55c925df7ca468faa7c892c1a3c29cd",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 31,
   "p2p": 31,
   "green_after": 32,
   "graded": 32,
-  "grade_s": 1.6
+  "named_check": true,
+  "grade_s": 1.9
  },
  "sympy__sympy-12419": {
   "ok": true,
-  "head": "64ffb8727574757fe8158bef6f1d51b0a72301ff",
+  "head": "851c636bcf374f1b4722e0b15230e23199471cab",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 25,
   "p2p": 25,
   "green_after": 26,
   "graded": 26,
-  "grade_s": 1.7
+  "named_check": true,
+  "grade_s": 2.0
  },
  "sympy__sympy-13091": {
   "ok": true,
-  "head": "6bfd4c0fd2061e5262b1135c44ea0d944d61a345",
+  "head": "cad78d472c7fdfc1e5addca87800b8c1ba0807dc",
   "f2p_red_before": 2,
   "f2p": 2,
   "p2p_green_before": 89,
   "p2p": 89,
   "green_after": 91,
   "graded": 91,
-  "grade_s": 1.7
+  "named_check": true,
+  "grade_s": 2.0
  },
  "sympy__sympy-17318": {
   "ok": true,
-  "head": "c31f9aea678b2c2465a751c2664fea90316cae79",
+  "head": "5349e35c113a1e3feaf7fa88e62d83b62301d314",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 10,
   "p2p": 10,
   "green_after": 11,
   "graded": 11,
-  "grade_s": 8.7
+  "named_check": true,
+  "grade_s": 10.1
  },
  "django__django-11532": {
   "ok": false,
-  "head": "2d070e9dc995d8c267d7a570811f68d0624dcb3d",
+  "head": "8ff80d4ecaf5da9770e2cf1328a9a920f5ac7bf7",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 129,
   "p2p": 148,
   "green_after": 149,
   "graded": 149,
-  "grade_s": 0.8
+  "named_check": true,
+  "grade_s": 0.9
  },
  "pylint-dev__pylint-6386": {
-  "ok": false,
-  "head": "73dd26367a8a644352a7c812155203cc961205b8",
+  "ok": true,
+  "head": "36b9f701b04e7fba246efed30e5dcf6865a91ce6",
   "f2p_red_before": 1,
   "f2p": 1,
-  "p2p_green_before": 0,
+  "p2p_green_before": 7,
   "p2p": 7,
-  "green_after": 0,
+  "green_after": 8,
   "graded": 8,
-  "grade_s": 0.8
+  "named_check": true,
+  "grade_s": 1.2
  },
  "django__django-15561": {
   "ok": true,
-  "head": "739408ff199c16ba7e29214085d552ffc3917759",
+  "head": "b0f5a643b53899cb3ddfc4149e70c507fa64bc5b",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 141,
   "p2p": 141,
   "green_after": 142,
   "graded": 142,
-  "grade_s": 1.2
+  "named_check": true,
+  "grade_s": 1.4
  },
  "pylint-dev__pylint-4661": {
-  "ok": false,
-  "head": "912245135caa319151b7811817fe565485f0bc0e",
+  "ok": true,
+  "head": "e779a06b11dc8cc251037968ad9fc3e7549e7dc7",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 0,
   "p2p": 0,
-  "green_after": 0,
+  "green_after": 1,
   "graded": 1,
-  "grade_s": 0.3
+  "named_check": true,
+  "grade_s": 3.2
  },
  "django__django-15103": {
   "ok": true,
-  "head": "8f739bbbfd06b2bdf7cbcefa07c765a0cf5a83ab",
+  "head": "fd5b216e0d7afb1d6d2941375e5637292c4254a9",
   "f2p_red_before": 2,
   "f2p": 2,
   "p2p_green_before": 17,
   "p2p": 17,
   "green_after": 19,
   "graded": 19,
-  "grade_s": 0.6
+  "named_check": true,
+  "grade_s": 0.7
  },
  "pylint-dev__pylint-4604": {
   "ok": true,
-  "head": "42075235caa506ee8edc6b3252cd6a0713c73a4d",
+  "head": "341d0f672734cccccbb1167ceb5fe0dfe60abd22",
   "f2p_red_before": 21,
   "f2p": 21,
   "p2p_green_before": 0,
   "p2p": 0,
   "green_after": 21,
   "graded": 21,
-  "grade_s": 0.8
+  "named_check": true,
+  "grade_s": 1.0
  },
  "django__django-14170": {
   "ok": true,
-  "head": "f2fc8b9d5dc8413e3f1b6066e0bb87181769cc9c",
+  "head": "c2c76348fc2baa04e8eda52e2df457f514155ed3",
   "f2p_red_before": 2,
   "f2p": 2,
   "p2p_green_before": 76,
   "p2p": 76,
   "green_after": 78,
   "graded": 78,
+  "named_check": true,
   "grade_s": 0.8
  },
  "django__django-13121": {
   "ok": true,
-  "head": "6fce0c78f21d7acbe3aab1a0f9a76efae9e46310",
+  "head": "d3895113ecf366bfe7378654cd2df6b4617e4d05",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 168,
   "p2p": 168,
   "green_after": 169,
   "graded": 169,
-  "grade_s": 0.9
+  "named_check": true,
+  "grade_s": 1.1
  },
  "astropy__astropy-13579": {
   "ok": true,
-  "head": "58b02a692395d11e796cd733aa22d842cdbf9600",
+  "head": "b23cc7652c49ecf797c590ff86f55965a896703a",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 40,
   "p2p": 40,
   "green_after": 41,
   "graded": 41,
-  "grade_s": 2.1
+  "named_check": true,
+  "grade_s": 2.6
  },
  "sphinx-doc__sphinx-8548": {
-  "ok": false,
-  "head": "a8596e88944f89254b246d4dd87b3603a7d83064",
+  "ok": true,
+  "head": "3855de336932700b3aa1401f5a93ff3f000a1a18",
   "f2p_red_before": 1,
   "f2p": 1,
-  "p2p_green_before": 0,
+  "p2p_green_before": 5,
   "p2p": 5,
-  "green_after": 0,
+  "green_after": 6,
   "graded": 6,
+  "named_check": true,
   "grade_s": 1.5
  },
  "pydata__xarray-3993": {
   "ok": false,
-  "head": "8933d84327b7fa1bf8650e72cde4f27404fedb9d",
+  "head": "3ee0e8e8a1c20a2a775f512fcc3804e1f9bb727c",
   "f2p_red_before": 2,
   "f2p": 2,
-  "p2p_green_before": 818,
+  "p2p_green_before": 2394,
   "p2p": 2398,
-  "green_after": 820,
+  "green_after": 2400,
   "graded": 2400,
-  "grade_s": 11.0
+  "named_check": true,
+  "grade_s": 68.5
  },
  "astropy__astropy-14369": {
   "ok": false,
-  "head": "1edec54838e711ecaf8723e7f652f05d91569e00",
+  "head": "9869ec5e140841b08e7cb8d5f1028054afb7e33d",
   "f2p_red_before": 3,
   "f2p": 3,
-  "p2p_green_before": 0,
+  "p2p_green_before": 731,
   "p2p": 732,
-  "green_after": 0,
+  "green_after": 735,
   "graded": 735,
-  "grade_s": 4.3
+  "named_check": true,
+  "grade_s": 4.4
  },
  "sphinx-doc__sphinx-9229": {
   "ok": true,
-  "head": "7cb229ce2f6e1188fdd0aab9b56270998d47de87",
+  "head": "e30b97dc48ca3e655346ed03639bd0e33a1f260b",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 13,
   "p2p": 13,
   "green_after": 14,
   "graded": 14,
-  "grade_s": 1.7
+  "named_check": true,
+  "grade_s": 1.8
  },
  "sphinx-doc__sphinx-7590": {
-  "ok": false,
-  "head": "d2dcf947580c3ce7ad45acd1f501b99134b37589",
+  "ok": true,
+  "head": "352776504476075f1e20b482dfd483ac37a56826",
   "f2p_red_before": 1,
   "f2p": 1,
-  "p2p_green_before": 0,
+  "p2p_green_before": 24,
   "p2p": 24,
-  "green_after": 0,
+  "green_after": 25,
   "graded": 25,
-  "grade_s": 1.0
+  "named_check": true,
+  "grade_s": 6.0
  },
  "pydata__xarray-6992": {
   "ok": false,
-  "head": "5c6ab5a233487c0a5411de13e9b704045732d9b3",
+  "head": "0ad59c34a3d95ccb0d2448890374a7887c48d94c",
   "f2p_red_before": 12,
   "f2p": 12,
-  "p2p_green_before": 903,
+  "p2p_green_before": 930,
   "p2p": 945,
-  "green_after": 915,
+  "green_after": 942,
   "graded": 957,
-  "grade_s": 9.2
+  "named_check": true,
+  "grade_s": 30.8
  },
  "sphinx-doc__sphinx-9461": {
   "ok": true,
-  "head": "1052a34229c1c9e3fb0d0547eac608a8f5eaaa7a",
+  "head": "3192677993049f12bdd49660b4e1dc96943b0b86",
   "f2p_red_before": 3,
   "f2p": 3,
   "p2p_green_before": 59,
   "p2p": 59,
   "green_after": 62,
   "graded": 62,
-  "grade_s": 3.1
+  "named_check": true,
+  "grade_s": 3.4
  },
  "scikit-learn__scikit-learn-25102": {
-  "ok": false,
-  "head": "0a92ddc9ec8de6ef0ff102ca147511e4ebb18e31",
+  "ok": true,
+  "head": "d1ce7af1b0ef06e234ae3166b3dc9630957225ea",
   "f2p_red_before": 2,
   "f2p": 2,
-  "p2p_green_before": 0,
+  "p2p_green_before": 59,
   "p2p": 59,
-  "green_after": 0,
+  "green_after": 61,
   "graded": 61,
-  "grade_s": 2.6
+  "named_check": true,
+  "grade_s": 2.5
  },
  "astropy__astropy-13398": {
-  "ok": false,
-  "error": "b944 is available and astropy[test]==5.2.dev288+g84093b944 depends on hypothesis==6.46.7, we can conclude that all versions of astropy[test] depend on hypothesis==6.46.7.\n         And because you require hypothesis==6.82.6 and astropy[test], we can conclude that your requirements are unsatisfiable.\n"
+  "ok": true,
+  "head": "048e8337984ced08c9d2093fa7a8c9492710dfff",
+  "f2p_red_before": 4,
+  "f2p": 4,
+  "p2p_green_before": 68,
+  "p2p": 68,
+  "green_after": 72,
+  "graded": 72,
+  "named_check": true,
+  "grade_s": 2.7
  },
  "pylint-dev__pylint-6528": {
   "ok": false,
-  "head": "ecef71f14d62123c98beec2f5f5dc266b4b80391",
+  "head": "f46863e9097f19e2b9cebf8a4cf895b5cbcd70ea",
   "f2p_red_before": 4,
   "f2p": 4,
-  "p2p_green_before": 0,
+  "p2p_green_before": 156,
   "p2p": 171,
-  "green_after": 0,
+  "green_after": 160,
   "graded": 175,
-  "grade_s": 1.2
- },
- "pytest-dev__pytest-5840": {
-  "ok": true,
-  "head": "59fe39fc103cb6f5016f12a49a9d384f47e8a42f",
-  "f2p_red_before": 2,
-  "f2p": 2,
-  "p2p_green_before": 51,
-  "p2p": 51,
-  "green_after": 53,
-  "graded": 53,
-  "grade_s": 12.5
- },
- "django__django-11333": {
-  "ok": true,
-  "head": "51deeedb28b4cfccec51aad07f5f05bb0ea7c26b",
-  "f2p_red_before": 1,
-  "f2p": 1,
-  "p2p_green_before": 2,
-  "p2p": 2,
-  "green_after": 3,
-  "graded": 3,
-  "grade_s": 0.7
+  "named_check": true,
+  "grade_s": 16.8
  },
  "sphinx-doc__sphinx-11510": {
-  "ok": false,
-  "head": "95f597f516b5d161ba2134ed4bf2e3dd78edccc3",
+  "ok": true,
+  "head": "ae00dce54040964591e92b33d90a96dfce66c851",
   "f2p_red_before": 2,
   "f2p": 2,
   "p2p_green_before": 7,
   "p2p": 7,
-  "green_after": 8,
+  "green_after": 9,
   "graded": 9,
-  "grade_s": 1.6
+  "named_check": true,
+  "grade_s": 1.3
  },
  "sympy__sympy-24443": {
   "ok": true,
-  "head": "f19b65d62f6f6b00c30ce1eec8416806f8010186",
+  "head": "50123ecd7c7bb18cbab775b311c6f514f2f312ab",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 1,
   "p2p": 1,
   "green_after": 2,
   "graded": 2,
-  "grade_s": 3.0
+  "named_check": true,
+  "grade_s": 2.7
  },
  "django__django-15554": {
   "ok": true,
-  "head": "27727c697677ceb228fc26cf11c590f7fb56cf7b",
+  "head": "b44adf99d43c8884551ce157ca69476693f58e17",
   "f2p_red_before": 1,
   "f2p": 1,
   "p2p_green_before": 41,
   "p2p": 41,
   "green_after": 42,
   "graded": 42,
-  "grade_s": 0.7
+  "named_check": true,
+  "grade_s": 0.8
  },
- "django__django-11551": {
+ "pytest-dev__pytest-5840": {
   "ok": true,
-  "head": "988c0fc22645102f1a0112490f5af123726cdc37",
-  "f2p_red_before": 1,
-  "f2p": 1,
-  "p2p_green_before": 119,
-  "p2p": 119,
-  "green_after": 120,
-  "graded": 120,
-  "grade_s": 0.6
- },
- "sympy__sympy-14531": {
-  "ok": true,
-  "head": "9ef8e2d791493b8dc030936e34892ae22def78a4",
+  "head": "e7f809dae773761b92cd6b94e17b281b8b002c23",
   "f2p_red_before": 2,
   "f2p": 2,
-  "p2p_green_before": 84,
-  "p2p": 84,
-  "green_after": 86,
-  "graded": 86,
-  "grade_s": 2.6
- },
- "django__django-10973": {
-  "ok": true,
-  "head": "efda64bee99aa35da9e1599252aafba91479023e",
-  "f2p_red_before": 5,
-  "f2p": 5,
-  "p2p_green_before": 0,
-  "p2p": 0,
-  "green_after": 5,
-  "graded": 5,
-  "grade_s": 0.7
- },
- "sympy__sympy-21596": {
-  "ok": true,
-  "head": "6caeb9b5f94d725b9273114bc0330b232d8cd976",
-  "f2p_red_before": 1,
-  "f2p": 1,
-  "p2p_green_before": 46,
-  "p2p": 46,
-  "green_after": 47,
-  "graded": 47,
-  "grade_s": 6.8
- },
- "sympy__sympy-19783": {
-  "ok": true,
-  "head": "fa2a6eed1abcbe3cd86942db3ae5305b450757e8",
-  "f2p_red_before": 2,
-  "f2p": 2,
-  "p2p_green_before": 9,
-  "p2p": 9,
-  "green_after": 11,
-  "graded": 11,
-  "grade_s": 1.8
- },
- "sympy__sympy-15976": {
-  "ok": true,
-  "head": "a9231df41e069a1c7605154b35ca49d621ff1302",
-  "f2p_red_before": 1,
-  "f2p": 1,
-  "p2p_green_before": 37,
-  "p2p": 37,
-  "green_after": 38,
-  "graded": 38,
-  "grade_s": 1.4
+  "p2p_green_before": 51,
+  "p2p": 51,
+  "green_after": 53,
+  "graded": 53,
+  "named_check": true,
+  "grade_s": 12.3
  }
 }
