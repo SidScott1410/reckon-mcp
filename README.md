@@ -5,7 +5,7 @@
 **Your coding agent has no idea when it's wasting your money. reckon-mcp gives it that sense.** It catches Claude Code in the act, the third time the same failure comes back, and puts the way out in front of it: the failing assertion, what has changed, which interpreter really runs, and any stale bytecode, read fresh from disk. Then it goes further. It learns the traps in your repo and warns the next session about them, and it can hand bounded work to a model that costs a fraction as much.
 
 - 🛑 **Breaks the loop while it's happening.** No babysitting, and no post-mortem the next morning. In live A/B tests on a planted trap, it cut the spread of session length by more than half.
-- 💸 **The same 30 tasks solved for $1.82 instead of $17.13.** Sent through the Stretcher, 30 of 30 real SWE-bench tasks were solved at 89% lower cost than Opus alone, in under a sixth of the agent time. (That's within 1 task of Opus on 30 tasks, not proof of equal reliability.) Handing work over is still a step you ask for: left to itself, Opus delegated 0 of 10 and cost $6.84 against $5.32. [Closing that gap is next](#where-this-is-going).
+- 💸 **The same 30 tasks solved for $1.82 instead of $17.13.** Sent through the Stretcher, 30 of 30 real SWE-bench tasks were solved at 89% lower cost than Opus alone, in under a sixth of the agent time. (That's within 1 task of Opus on 30 tasks, not proof of equal reliability.) Handing work over is still a step you ask for: left to itself, Opus delegated [1 of 10](evals/results/delegation_probe_2026-12-22/README.md) in our latest test, and those runs cost $5.78 against $3.95 without the tool. [Closing that gap is next](#where-this-is-going).
 - 🧠 **Turns yesterday's mistakes into today's guardrails.** `reckon heal` mines your past sessions and writes the recurring traps into `CLAUDE.md`, where every new session reads them.
 - 🔕 **Quiet until it matters.** One alert in 2,188 real tool calls, on tests that had just failed three times in a row.
 
@@ -120,14 +120,14 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 | We expected | We found | So |
 |---|---|---|
 | Hard tasks need the big model | Haiku or Sonnet finished 29 of 30 tasks, including 7 of the 8 in the hard group | the cheap model goes first, and Opus is the backstop |
-| Give Opus a cheaper worker and it will use it | it delegated 0 of 10 | the biggest saving left is in the handover, not the worker |
+| Give Opus a cheaper worker and it will use it | it delegated 0 of 10, then [1 of 10](evals/results/delegation_probe_2026-12-22/README.md) once it could see the whole tool | showing it the tool isn't enough; the saving is lost in the handover, not the worker |
 | Stuck agents patch in circles | in 108 live runs on four traps, none did; the loops we saw were the same failure repeating | the breaker focuses on repeats, and the search for a live plateau goes on |
 | A warning makes every run shorter | typical runs didn't change; the spread between runs more than halved | this is insurance against the bad session |
 
 **What we're working on**
 
-1. **Now: delegation without asking.** Claude Code was showing Opus only the tool's name. A fix that shows the whole tool from the first request is built, and will be tested on new tasks before it ships, including tasks Opus *should* keep.
-2. **Next: savings estimates that hold up on new work.** The receipt's estimate has been fitted to 69 tasks. It has to predict ones it hasn't seen.
+1. **Now: delegation without asking.** We showed Opus the whole tool from the first request and told it to decide before reading code. It delegated [1 of 10](evals/results/delegation_probe_2026-12-22/README.md), so that version hasn't shipped. It often used our own exception for fixes of "a few lines". Next we'll tighten that rule and put it in the server's instructions, which are meant to reach every session, including headless `claude -p`, where MCP skills don't load. Then we'll test it on new tasks, including ones Opus *should* keep.
+2. **Next: savings estimates that hold up on new work.** The receipt's estimate has been fitted to 69 tasks. On the first one it hadn't seen, it was 41% too low. It needs many more.
 3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
 4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent.
 
@@ -153,11 +153,11 @@ Items 2 to 4 are research, so the answers may surprise us. They'll be published 
 
 > **Tested on 30 SWE-bench tasks, with one gap.** Sent through the Stretcher, all 30 were solved for $1.82. Opus alone also solved all 30, for $17.13. That is "within 1 task of Opus on 30 tasks", not proof of equal reliability.
 >
-> **The gap: Opus never delegated by itself.** In 10 extra headless runs with the skill and the tool available, it delegated 0 times and cost $6.84, against $5.32 without them. The saving needs the work to actually be handed over. [Results](evals/results/stretcher_ab_2026-12-22/README.md) and [protocol](evals/registrations/2026-12-22_stretcher_protocol.md).
+> **The gap: Opus rarely delegates by itself.** In 10 extra headless runs with the skill's text and the tool available, it delegated 0 times and cost $6.84, against $5.32 without them. With the whole tool shown from the first request, on 10 new tasks, it delegated 1 time and cost $5.78, against $3.95. Even that one cost more than Opus alone, because Opus rewrote the worker's fix. The saving needs the work to actually be handed over. First test: [results](evals/results/stretcher_ab_2026-12-22/README.md), [protocol](evals/registrations/2026-12-22_stretcher_protocol.md). Second: [results](evals/results/delegation_probe_2026-12-22/README.md), [protocol](evals/registrations/2026-12-22_delegation_probe.md).
 
 `stretch_delegate` reads the task with a fixed set of rules ([router.py](src/reckon_mcp/router.py)). Work with a check, such as a failing test, a traceback or a lint error, starts on Haiku. Three or more files, or nothing to check with, starts on Sonnet. Requests that sound like security work, design or guesswork are handed straight back.
 
-> **Don't rely on that last rule to protect sensitive code.** It looks for words such as "XSS", "vulnerability" or "redesign", so work that doesn't use them gets through. A request to change how a database password reaches a child process, with a failing test named, starts on Haiku. The skill tells Claude to keep security, design and unclear work for itself, but that hasn't been tested yet. Keep those tasks out of `stretch_delegate`, and review its diff as you would anyone's.
+> **Don't rely on that last rule to protect sensitive code.** It looks for words such as "XSS", "password" near "environment", or "redesign", so work that doesn't use them gets through. A request to stop any logged-in account from using an admin export, with a failing test named, starts on Haiku. The skill tells Claude to keep security, design and unclear work for itself. In a small test it kept all 6 such tasks, but it delegated almost nothing else either, so that says little. Keep those tasks out of `stretch_delegate`, and review its diff as you would anyone's.
 
 The worker is a headless Claude Code session in the same checkout. It can edit inside the project and run tests; it can't commit, reach the network, load MCP servers or start its own agents. It's stopped and the task handed back, with its diff and the reason, if:
 
