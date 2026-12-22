@@ -1,0 +1,32 @@
+diff --git a/changelog/6197.bugfix.rst b/changelog/6197.bugfix.rst
+new file mode 100644
+index 000000000..47cb7d229
+--- /dev/null
++++ b/changelog/6197.bugfix.rst
+@@ -0,0 +1 @@
++Fix regression in 5.2.3 where ``__init__.py`` files of packages without any test modules were imported during collection.
+diff --git a/src/_pytest/python.py b/src/_pytest/python.py
+index 306e5f217..3c55a8b98 100644
+--- a/src/_pytest/python.py
++++ b/src/_pytest/python.py
+@@ -447,6 +447,12 @@ class Module(nodes.File, PyCollector):
+         self._inject_setup_module_fixture()
+         self._inject_setup_function_fixture()
+         self.session._fixturemanager.parsefactories(self)
++        # Load marks (e.g. ``pytestmark``) from the enclosing packages before any
++        # test runs (#5830). This is done here instead of in Package.collect so
++        # that packages without test modules are never imported (#6197).
++        for node in self.listchain():
++            if isinstance(node, Package):
++                node._mount_obj_if_needed()
+         return super().collect()
+ 
+     def _inject_setup_module_fixture(self):
+@@ -639,7 +645,6 @@ class Package(Module):
+         return path in self.session._initialpaths
+ 
+     def collect(self):
+-        self._mount_obj_if_needed()
+         this_path = self.fspath.dirpath()
+         init_module = this_path.join("__init__.py")
+         if init_module.check(file=1) and path_matches_patterns(

@@ -162,3 +162,34 @@ def test_every_path_in_a_signature_is_made_relative(tmp_path):
 def test_test_part_skips_a_cd_into_a_folder_named_pytest():
     from reckon_mcp.healer import _test_part
     assert _test_part("cd /src/pytest-plugin && python -m pytest -q tests/x.py | tail") == "python -m pytest"
+
+
+def test_test_part_keeps_a_script_runner_and_drops_its_labels():
+    from reckon_mcp.healer import _test_part
+    assert _test_part("./tests/runtests.py queries.test_tmpx --parallel 1") == "./tests/runtests.py"
+    assert _test_part("python tests/runtests.py queries -v 2") == "python tests/runtests.py"
+    assert _test_part("bin/test -C sympy/stats") == "bin/test"
+
+
+def test_a_runner_that_also_failed_is_not_suggested(tmp_path):
+    r = repo(tmp_path)
+    for i in range(2):
+        s = Session(f"dj{i}-0000").user("Test it.")
+        s.call("Bash", {"command": "./tests/runtests.py lint_checks"}, "Exit code 1\nNo module named 'flake8'",
+               is_error=True)
+        s.call("Bash", {"command": "./tests/runtests.py queries.test_tmpx"},
+               "Ran 3 tests in 0.1s\n\nOK")
+        write_session(tmp_path, s, r)
+    res, _ = run_heal(tmp_path, r)
+    assert not any("Run tests with" in x for x in res["rules"]), res["rules"]
+
+
+def test_a_missing_lint_tool_is_not_a_runner_rule(tmp_path):
+    r = repo(tmp_path)
+    for i in range(2):
+        s = Session(f"fl{i}-0000").user("Lint it.")
+        s.call("Bash", {"command": "python -m flake8 src/a.py"}, "Exit code 1\nNo module named flake8", is_error=True)
+        s.call("Bash", {"command": ".venv/bin/pytest -q"}, "3 passed in 0.1s")
+        write_session(tmp_path, s, r)
+    res, _ = run_heal(tmp_path, r)
+    assert not any("flake8" in x for x in res["rules"]), res["rules"]

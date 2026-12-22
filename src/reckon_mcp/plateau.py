@@ -52,6 +52,9 @@ _PYTHON_C = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?python[\d.]*\s+-[a-zA-Z]*c\s(.*)
 # pytest: "2 failed, 3 passed, 1 error, 1 rerun in 0.12s"; unittest: "Ran 5 tests" + "OK" / "FAILED (...)"
 _PYTEST_SUMMARY = re.compile(r"^[=\s]*((?:\d+ [a-z]+(?:, )?)+) in [\d.]+s", re.M)
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# sympy's bin/test, centred, padded with `=` when it fits and wrapped after a comma when it doesn't:
+# "=== tests finished: 10 passed, 1 failed, \n2 exceptions, in 1.20 seconds ==="
+_SYMPY_SUMMARY = re.compile(r"^[= ]*tests finished: ((?:\d+ [a-z ]+?,\s+)+)in [\d.]+ seconds", re.M)
 _UNITTEST_RAN = re.compile(r"^Ran (\d+) tests? in", re.M)
 _UNITTEST_FAILED = re.compile(r"^FAILED \(([^)]*)\)", re.M)
 _UNITTEST_OK = re.compile(r"^OK\b", re.M)
@@ -122,6 +125,12 @@ def parse_test_counts(text: str) -> tuple[int, int] | None:
         passed = counts.get("passed", 0)
         failed = counts.get("failed", 0) + counts.get("error", 0) + counts.get("errors", 0)
         return (passed, passed + failed) if passed + failed else None
+    sympy = list(_SYMPY_SUMMARY.finditer(text))
+    if sympy:
+        counts = {k: int(n) for n, k in re.findall(r"(\d+) ([a-z ]+?),", sympy[-1].group(1))}
+        passed = counts.get("passed", 0)
+        bad = sum(v for k, v in counts.items() if k in ("failed", "exceptions", "exception"))
+        return (passed, passed + bad) if passed + bad else None
     ran = _UNITTEST_RAN.search(text)
     if ran:
         total = int(ran.group(1))

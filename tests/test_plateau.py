@@ -236,3 +236,37 @@ def test_repeat_trips_get_a_reminder_not_the_whole_brief(tmp_path):
     texts = [m["hookSpecificOutput"]["additionalContext"] for m in msgs if m]
     assert len(texts) >= 2 and "Environment:" in texts[0]
     assert all("still applies" in t and "Environment:" not in t for t in texts[1:])
+
+
+def test_django_and_sympy_runners_are_test_runs():
+    from reckon_mcp.ledger import _runs_tests
+
+    assert _runs_tests("cd tests && ./runtests.py admin_views --parallel 1")
+    assert _runs_tests("python tests/runtests.py model_fields")
+    assert _runs_tests("bin/test sympy/core/tests/test_basic.py")
+    assert not _runs_tests("ls bin/tests_data")
+
+
+def test_sympy_summary_is_parsed():
+    out = ("____ sympy/core/tests/test_x.py:test_a ____\n"
+           "tests finished: 10 passed, 1 failed, 2 exceptions, in 1.20 seconds\nDO *NOT* COMMIT!")
+    assert parse_test_counts(out) == (10, 13)
+    assert parse_test_counts("tests finished: 4 passed, in 0.10 seconds") == (4, 4)
+    assert parse_test_counts("tests finished: 3 passed, 1 skipped, 1 expected to fail, in 0.10 seconds") == (3, 3)
+
+
+def test_sympy_summary_as_it_is_really_printed():
+    """Verbatim from SWE-bench runs: padded with `=`, or with a leading space and wrapped after a comma."""
+    assert parse_test_counts("=== tests finished: 94 passed, 2 failed, 4 expected to fail, in 1.70 seconds ===") \
+        == (94, 96)
+    wrapped = (" tests finished: 1158 passed, 13 failed, 19 skipped, 24 expected to fail, \n"
+               "4 exceptions, in 11.73 seconds \nDO *NOT* COMMIT!")
+    assert parse_test_counts(wrapped) == (1158, 1175)
+    but_passed = (" tests finished: 898 passed, 21 skipped, 8 expected to fail, \n"
+                  "1 expected to fail but passed, 4 exceptions, in 4.37 seconds ")
+    assert parse_test_counts(but_passed) == (898, 902)
+
+
+def test_django_summary_is_parsed():
+    out = "Ran 12 tests in 0.034s\n\nFAILED (failures=2, errors=1, skipped=1)"
+    assert parse_test_counts(out) == (9, 12)

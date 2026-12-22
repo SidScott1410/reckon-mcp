@@ -389,3 +389,20 @@ def test_a_real_passing_run_still_resolves_and_full_run_subsets_are_progress(tmp
     s.call("Bash", {"command": "pytest -q tests/t.py::test_div"}, "1 passed in 0.01s", is_error=False)
     s.call("Bash", {"command": "pytest -q"}, "FAILED tests/t.py::test_div - y\n1 failed", is_error=True)
     assert audit_file(s.write(tmp_path / "s.jsonl")).loops == []
+
+
+def test_an_inline_script_loop_is_named_by_its_command_not_its_code(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("inl-0000").user("Check it.")
+    code = "python3 -c 'import pytest; p = project(tmp_path); (tmp_path / \"a\").write_text(\"x\")'"
+    for _ in range(3):
+        s.call("Bash", {"command": code}, "Exit code 1\nNameError: name 'project' is not defined", is_error=True)
+    rep = audit_file(s.write(tmp_path / "s.jsonl"))
+    sigs = [lp.signature for lp in rep.loops]
+    assert sigs and all(sig.startswith("python3 -c") for sig in sigs), sigs
+
+
+def test_signature_drops_redirections():
+    from reckon_mcp.ledger import bash_signature
+    assert bash_signature("pytest -q 2>&1 | tail") == "pytest -q"
+    assert bash_signature("cd x && FOO=1 pytest -q > out.log") == "pytest -q out.log"

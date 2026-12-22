@@ -60,7 +60,8 @@ ROLLBACK_WINDOW = 6  # calls within which an undo counts as an immediate rollbac
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _TEST_CMD = re.compile(
     r"\b(pytest|py\.test|unittest|tox|nox|jest|vitest|mocha|go test|cargo test|npm (run )?test|"
-    r"yarn test|pnpm test|make test|rspec|phpunit|ctest|mvn test|gradle test|evals?/\S+\.py)\b"
+    r"yarn test|pnpm test|make test|rspec|phpunit|ctest|mvn test|gradle test|evals?/\S+\.py|"
+    r"runtests\.py|bin/test)\b"
 )
 # A test run's own failure summary. Checked only for test commands, because a pipe such as
 # `pytest 2>&1 | tail -30` returns tail's exit code (0), so Claude Code records the failing
@@ -362,7 +363,8 @@ def bash_signature(cmd: str) -> str:
     """Strip `cd x &&` prefixes and env assignments, keep the first three words, numbers -> N."""
     parts = [p.strip() for p in re.split(r"&&|;|\|\|", cmd) if p.strip()]
     parts = [p for p in parts if not re.match(r"^(cd|export|source|\.)\s", p)] or parts or [""]
-    words = [w for w in parts[0].split() if not re.match(r"^\w+=", w)]
+    head = re.split(r"(?<!\|)\|(?!\|)", parts[0])[0]  # the command, not what it pipes into
+    words = [w for w in head.split() if not re.match(r"^\w+=|^\d*>&?\d*$|^&>", w)]  # no env, no 2>&1
     return re.sub(r"\b\d+\b", "N", " ".join(words[:3]))
 
 
@@ -659,7 +661,9 @@ def classify(traj: Trajectory) -> list[Loop]:
         if len(streak) >= LOOP_THRESHOLD:
             cmds = [str(c.input.get("command", "")) for c in streak]
             # name the loop by what keeps failing: the test run, if one is in the streak
-            lead = next((part for cmd in cmds for part in re.split(r"&&|;|\|\|", cmd)
+            # an inline script (`python3 - <<EOF`, `python -c '…'`) is one command: its `;` are code, not commands
+            lead = next((part for cmd in cmds if not _INLINE_SCRIPT.match(cmd.strip()) and "<<" not in cmd
+                         for part in re.split(r"&&|;|\|\|", cmd)
                          if _is_test(part) and not _LOOKS_UP.match(part)), cmds[0])
             add_loop("bash_retry", bash_signature(lead.strip().lstrip("({ ")),
                      [c.index for c in streak], streak[LOOP_THRESHOLD - 1].index)

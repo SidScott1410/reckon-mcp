@@ -155,8 +155,10 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                         break
                 continue
             m = _NO_MODULE.search(text)
-            if m and c.is_error and not c.refused and re.search(r"pytest|unittest|-m\s", cmd):
-                mod = m.group(1)
+            mod = m.group(1) if m else ""
+            # `python -m flake8` with no flake8 is a missing tool, not a test runner that can't import
+            tool = mod not in ("pytest", "unittest") and re.search(rf"-m\s+{re.escape(mod)}\b", cmd)
+            if m and c.is_error and not c.refused and not tool and re.search(r"pytest|unittest|-m\s", cmd):
                 f = get(("no_module", mod), "no_module", mod)
                 f.count += 1
                 f.calls += 1
@@ -166,7 +168,8 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                            and _runs_tests(str(d.input.get("command", "")))), None)
                 if ok is not None:
                     runner = _test_part(str(ok.input.get("command", "")))
-                    if runner and not _EPHEMERAL.search(runner):  # a rule must work in the next session
+                    # the same runner working again means one test needed the module, not that the runner is wrong
+                    if runner and runner != _test_part(cmd) and not _EPHEMERAL.search(runner):
                         f.alternatives[runner] += 1
     # recurring only: any loop counts; an error pattern must recur across sessions
     keep = [f for f in items.values() if f.kind in ("bash_retry", "patching_plateau", "repeated_read",
@@ -179,8 +182,15 @@ def _test_part(cmd: str) -> str:
     for part in re.split(r"&&|;|\|\|", cmd.split("|")[0] if "||" not in cmd else cmd):
         part = part.strip()
         if _is_test(part) and not re.match(r"cd\s", part):  # `cd ~/pytest-plugin` is not the runner
-            words = [w for w in part.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\d?$|^2>&1$", w)
-                     and not re.search(r"\.py\b|::|^tests?/|^-[qvsx]+$", w)]  # the runner, not one run's args
+            words = [w for w in part.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=|^\d?>&?\d?$|^2>&1$", w)]
+            # the runner, not one run's args: a script runner (`tests/runtests.py`, `bin/test`) is the runner
+            # itself, and what follows it (Django labels like `queries.test_x`) belongs to one run
+            for k, w in enumerate(words):
+                if re.search(r"(?:^|/)(?:runtests\.py|bin/test)$", w):
+                    words = words[:k + 1]
+                    break
+            else:
+                words = [w for w in words if not re.search(r"\.py\b|::|^tests?/|^-[qvsx]+$", w)]
             return " ".join(words)[:80]
     return ""
 

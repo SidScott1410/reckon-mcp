@@ -1,0 +1,23 @@
+diff --git a/changelog/6197.bugfix.rst b/changelog/6197.bugfix.rst
+new file mode 100644
+index 000000000..ad68678a2
+--- /dev/null
++++ b/changelog/6197.bugfix.rst
+@@ -0,0 +1 @@
++Fix regression in 5.2.3: pytest no longer imports ``__init__.py`` files of packages that contain no tests (e.g. packages only importable on some platforms) when collecting, and no longer puts ``src`` directories on ``sys.path`` as a side effect.
+diff --git a/src/_pytest/python.py b/src/_pytest/python.py
+index 306e5f217..1c8238945 100644
+--- a/src/_pytest/python.py
++++ b/src/_pytest/python.py
+@@ -639,7 +639,10 @@ class Package(Module):
+         return path in self.session._initialpaths
+ 
+     def collect(self):
+-        self._mount_obj_if_needed()
++        # Do not mount (import) the package's __init__.py here: collecting a
++        # package must not import it, otherwise any __init__.py below the
++        # current directory gets imported even when it contains no tests (#6197).
++        # It is imported lazily, e.g. in `setup`, when a test in it actually runs.
+         this_path = self.fspath.dirpath()
+         init_module = this_path.join("__init__.py")
+         if init_module.check(file=1) and path_matches_patterns(
