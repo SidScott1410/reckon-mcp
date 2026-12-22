@@ -55,10 +55,58 @@ def kind(task: dict) -> str:
 
 
 def python_for(task: dict) -> str:
+    if kind(task) == "xarray":
+        return "3.10"
     v = tuple(int(x) for x in task["version"].split("."))
     if kind(task) == "django":
         return "3.8" if v < (4, 0) else "3.9" if v < (5, 0) else "3.11"
     return "3.9"
+
+
+# Environments for the four repos the Stretcher A/B adds, from SWE-bench's own specs (v4.1.0, constants/python.py).
+# Differences: sphinx's setup.py pins are given to the installer instead of being edited into the repo, and
+# scikit-learn uses the oldest numpy and scipy with arm64 macOS wheels, built without OpenMP.
+ASTROPY_PINS = ("attrs==23.1.0 exceptiongroup==1.1.3 execnet==2.0.2 hypothesis==6.82.6 iniconfig==2.0.0 numpy==1.25.2 "
+                "packaging==23.1 pluggy==1.3.0 psutil==5.9.5 pyerfa==2.0.0.3 pytest-arraydiff==0.5.0 "
+                "pytest-astropy-header==0.2.2 pytest-astropy==0.10.0 pytest-cov==4.1.0 pytest-doctestplus==1.0.0 "
+                "pytest-filter-subpackage==0.1.2 pytest-mock==3.11.1 pytest-openfiles==0.5.0 pytest-remotedata==0.4.0 "
+                "pytest-xdist==3.3.1 pytest==7.4.0 PyYAML==6.0.1 setuptools==68.0.0 sortedcontainers==2.4.0 "
+                "tomli==2.0.1").split()
+XARRAY_PINS = ("numpy==1.23.0 packaging==23.1 pandas==1.5.3 pytest==7.4.0 python-dateutil==2.8.2 pytz==2023.3 "
+               "six==1.16.0 scipy==1.11.1 setuptools==68.0.0 dask==2022.8.1").split()
+SPHINX_OLD = ["Jinja2<3.0", "markupsafe<=2.0.1", "alabaster<0.7.12", "sphinxcontrib-applehelp<=1.0.7",
+              "sphinxcontrib-devhelp<=1.0.5", "sphinxcontrib-qthelp<=1.0.6", "sphinxcontrib-htmlhelp<=2.0.4",
+              "sphinxcontrib-serializinghtml<=1.1.9"]
+
+
+def install(task: dict, box: Path) -> None:
+    """Into box/.venv. scikit-learn and astropy compile, which takes minutes."""
+    k = kind(task)
+    pip = ["uv", "pip", "install", "-q", "-p", str(box / ".venv/bin/python")]
+    if k == "sphinx":
+        major = int(task["version"].split(".")[0])
+        run([*pip, "-e", ".[test]", "setuptools<70", *(SPHINX_OLD if major < 5 else ["Jinja2==3.0.3"])], box)
+    elif k == "astropy":
+        # clang 16 made this warning an error; the compilers this code was written for only warned
+        env = {**os.environ, "UV_BUILD_CONSTRAINT": str(box / ".git/build-constraints.txt"),
+               "CFLAGS": "-Wno-error=incompatible-function-pointer-types"}
+        (box / ".git/build-constraints.txt").write_text("setuptools==68.0.0\n")
+        run([*pip, "-e", ".[test]", *ASTROPY_PINS], box, env=env)
+    elif k == "xarray":
+        run([*pip, "-e", ".", *XARRAY_PINS], box)
+    elif k == "scikit-learn":
+        run([*pip, "numpy==1.23.5", "scipy==1.9.3", "cython==0.29.33", "setuptools==59.8.0", "wheel", "pytest==7.4.0",
+             "pandas<2.0.0", "matplotlib<3.9.0", "joblib", "threadpoolctl"], box)
+        # its setuptools predates PEP 660, so this is what the spec's `pip --no-use-pep517 -e .` runs
+        run([str(box / ".venv/bin/python"), "setup.py", "develop"], box,
+            env={**os.environ, "SKLEARN_NO_OPENMP": "1", "SKLEARN_BUILD_PARALLEL": "4"})
+    else:
+        pkgs = {"django": ["-e", "."], "sympy": ["-e", ".", "mpmath==1.3.0", "pytest"],
+                "pytest": ["-e", ".", "hypothesis", "xmlschema", "requests", "mock", "nose", "argcomplete"],
+                "pylint": ["-e", ".", "pytest"]}[k]
+        if k == "pylint" and (box / "requirements_test_min.txt").exists():
+            pkgs += ["-r", "requirements_test_min.txt"]
+        run([*pip, *pkgs], box)
 
 
 def test_files(task: dict) -> list[str]:
@@ -86,12 +134,8 @@ def build(task: dict, box: Path, mirrors: Path) -> str:
     (box / ".git/info/exclude").write_text(".reckon-dogfood\n.venv/\n")
     head = run(["git", "rev-parse", "HEAD"], box).strip()
     run(["uv", "venv", "-q", "-p", python_for(task), str(box / ".venv")], box)
-    pkgs = {"django": ["-e", "."], "sympy": ["-e", ".", "mpmath==1.3.0", "pytest"],
-            "pytest": ["-e", ".", "hypothesis", "xmlschema", "requests", "mock", "nose", "argcomplete"],
-            "pylint": ["-e", ".", "pytest"]}[kind(task)]
-    if kind(task) == "pylint" and (box / "requirements_test_min.txt").exists():
-        pkgs += ["-r", "requirements_test_min.txt"]
-    run(["uv", "pip", "install", "-q", "-p", str(box / ".venv/bin/python"), *pkgs], box)
+    install(task, box)
+    (box / ".git/build.txt").write_text(run(["git", "status", "--porcelain"], box))  # what the build left
     return head
 
 
@@ -117,15 +161,16 @@ def django_label(test_id: str) -> str | None:
     return cls if cls.endswith("." + name) else f"{cls}.{name}"
 
 
-def statuses(task: dict, box: Path) -> dict[str, bool]:
-    """Pass/fail for every graded test id."""
+def statuses(task: dict, box: Path, want: list[str] | None = None) -> dict[str, bool]:
+    """Pass/fail for every graded test id, or for the ones in `want`."""
     env = {**os.environ, "PATH": f"{box / '.venv/bin'}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"}
-    want = ids(task, "FAIL_TO_PASS") + ids(task, "PASS_TO_PASS")
+    want = ids(task, "FAIL_TO_PASS") + ids(task, "PASS_TO_PASS") if want is None else want
     k = kind(task)
     out: dict[str, bool] = {}
     if k == "django":
         # whole modules: a test with a docstring is listed by its docstring alone, with no class to select
-        labels = sorted({lab.rsplit(".", 2)[0] for t in want if (lab := django_label(t))})
+        labels = sorted({lab.rsplit(".", 2)[0] for t in want if (lab := django_label(t))}) or \
+            [f[len("tests/"):-len(".py")].replace("/", ".") for f in test_files(task) if f.endswith(".py")]
         text = run(["python", "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels], box,
                    check=False, env=env)
         lines = text.splitlines()
@@ -221,7 +266,8 @@ HOW = {"django": "Run Django's tests from the repository root with `./tests/runt
                  "`./tests/runtests.py {mod}`.",
        "sympy": "Run tests with `python bin/test <file>` or `python -m pytest <file>`.",
        "pytest": "Run tests with `python -m pytest <file>`.",
-       "pylint": "Run tests with `python -m pytest <file>`."}
+       "pylint": "Run tests with `python -m pytest <file>`.",
+       **{k: "Run tests with `python -m pytest <file>`." for k in ("sphinx", "astropy", "xarray", "scikit-learn")}}
 
 
 def prompt(task: dict) -> str:
