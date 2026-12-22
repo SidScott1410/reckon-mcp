@@ -2,7 +2,14 @@
 
 [![CI](https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml)
 
-**Coding agents get stuck, and someone has to notice. reckon-mcp notices for you, then fixes what made it happen.** In the loop, it catches Claude Code repeating the same failure or patching in circles, and hands it a Fresh-Eyes brief: the failing test's assertion, what has changed, which interpreter actually runs, and any stale bytecode, read fresh from disk. After the fact, `reckon heal` mines your past sessions for this repo's recurring traps and writes them into `CLAUDE.md` as guardrails, so the next session doesn't fall in. It all runs locally from Claude Code's own transcripts, and every claim below is measured. ([Why: THESIS.md](THESIS.md))
+**Your coding agent has no idea when it's wasting your money. reckon-mcp gives it that sense.** It catches Claude Code in the act, the third time the same failure comes back, and puts the way out in front of it: the failing assertion, what has changed, which interpreter really runs, and any stale bytecode, read fresh from disk. Then it goes further. It learns the traps in your repo and warns the next session about them, and it can hand bounded work to a model that costs a fraction as much.
+
+- 🛑 **Breaks the loop while it's happening.** No babysitting, and no post-mortem the next morning. In live A/B tests on a planted trap, it cut the spread of session length by more than half.
+- 💸 **The same 30 tasks solved for $1.82 instead of $17.13.** Sent through the Stretcher, 30 of 30 real SWE-bench tasks were solved at 89% lower cost than Opus alone, in under a sixth of the agent time. (That's within 1 task of Opus on 30 tasks, not proof of equal reliability.) Handing work over is still a step you ask for: left to itself, Opus delegated 0 of 10 and cost $6.84 against $5.32. [Closing that gap is next](#where-this-is-going).
+- 🧠 **Turns yesterday's mistakes into today's guardrails.** `reckon heal` mines your past sessions and writes the recurring traps into `CLAUDE.md`, where every new session reads them.
+- 🔕 **Quiet until it matters.** One alert in 2,188 real tool calls, on tests that had just failed three times in a row.
+
+The analysis runs on your machine, from Claude Code's own transcripts. Every number in this list is measured, and [the misses are published next to the wins](#does-the-breaker-change-outcomes-ab-tests). ([Why: THESIS.md](THESIS.md))
 
 ![Reckon MCP Demo](assets/demo.gif)
 
@@ -103,6 +110,28 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 | [agent-cost](https://github.com/SidScott1410/agent-cost) | its outcome classification (a token is useful unless the trace shows otherwise), its transcript parsing (merge records by `message.id`), its cache-write pricing | ideas and conventions; optional extra `live` |
 | [tokenprice](https://github.com/SidScott1410/tokenprice) | per-model prices with a source URL and read time on every row | optional extra `live`; a snapshot of its first-party Anthropic rows ships built in |
 | [berth-placement](https://pypi.org/project/berth-placement/) | roofline estimator, accelerator fleet and model priors | hard dependency (on PyPI, stdlib only); vendored fallback |
+
+## Where this is going
+
+**The goal: an agent you can leave alone with a budget.** It should know what it has spent, whether that bought progress, when to change course, and which model each piece of work deserves. The meter, the breaker, the repo memory and the cheaper worker are built. Next is joining them up so it happens without you asking.
+
+**What we've discovered so far**
+
+| We expected | We found | So |
+|---|---|---|
+| Hard tasks need the big model | Haiku or Sonnet finished 29 of 30 tasks, including 7 of the 8 in the hard group | the cheap model goes first, and Opus is the backstop |
+| Give Opus a cheaper worker and it will use it | it delegated 0 of 10 | the biggest saving left is in the handover, not the worker |
+| Stuck agents patch in circles | in 108 live runs on four traps, none did; the loops we saw were the same failure repeating | the breaker focuses on repeats, and the search for a live plateau goes on |
+| A warning makes every run shorter | typical runs didn't change; the spread between runs more than halved | this is insurance against the bad session |
+
+**What we're working on**
+
+1. **Now: delegation without asking.** Claude Code was showing Opus only the tool's name. A fix that shows the whole tool from the first request is built, and will be tested on new tasks before it ships, including tasks Opus *should* keep.
+2. **Next: savings estimates that hold up on new work.** The receipt's estimate has been fitted to 69 tasks. It has to predict ones it hasn't seen.
+3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
+4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent.
+
+Items 2 to 4 are research, so the answers may surprise us. They'll be published either way. If you've watched an agent burn an hour on nothing, [open an issue](https://github.com/SidScott1410/reckon-mcp/issues) and tell us what it was doing; please don't paste private transcripts.
 
 ## What it exposes
 
