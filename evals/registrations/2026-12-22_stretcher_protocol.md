@@ -292,3 +292,24 @@ money spent before an internal error was recorded as $0. The arms, prompts, task
 - *Cost estimate.* $25 to $35 assumed the hard tasks cost what the gate tasks did. If they cost 2.5 times as much and
   a quarter of the tasks are escalated, the total is nearer $45. The $60 stop doesn't change. The probe runs last, so
   it's what would be cut.
+
+**8. 2026-12-22, after all 70 runs, and before the code it describes. The receipt changes, as the 25% rule requires.**
+
+This one was written with the results in view. It changes no outcome, threshold or run. The test passed both
+thresholds; [the results](../results/stretcher_ab_2026-12-22/README.md) are reported separately.
+
+- *What the check found.* On the 29 tasks a worker finished, the receipt's estimate was $9.65 and Opus really cost
+  $15.64: 38% too low, past the 25% limit. The 0.80 from the gates didn't carry over to new tasks.
+- *The change.* The factor goes from 0.80 to **1.00**, so the receipt shows the plain sum again.
+- *Why not 1.30,* which fits these 29 tasks exactly? It would be 61% too high on the 40 gate tasks. The two sets
+  disagree about the direction (best factor 0.81 on the gates, 1.30 here, and their 95% ranges don't overlap), so a
+  factor fitted to either one is wrong on the other. Only 0.973 to 1.006 stays within 25% on both. At 1.00 the
+  estimate is 24% too high on the gates and 23% too low here.
+- *Why they disagree* isn't known. Taking the connectors out of the gate runs only moves 0.81 to 0.83. Workers here
+  were told to skip the full test suite and the gate workers weren't, which may be part of it.
+- *What this doesn't show.* 1.00 was chosen with both sets in view, so passing the 25% rule on them isn't a fresh test.
+  The next paid run on new tasks is. Single tasks are far less certain: from 0.47 to 1.99 times Opus's real cost here.
+- `report` keeps the registered check as it was, including `receipt_must_change: true`, and adds `now`: the same check
+  with the factor the product uses today.
+- Editing these files ends the third lock, which stays as the record of the code that ran. `run` refuses to start
+  until there is a new one.
