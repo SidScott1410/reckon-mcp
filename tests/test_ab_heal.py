@@ -66,7 +66,8 @@ def test_the_arms_differ_only_in_claude_md_and_git_shows_no_trace(tmp_path):
 def test_repeat_failures_are_counted_from_the_history_itself(tmp_path):
     path = tmp_path / "s.jsonl"
     ab_heal.history(tmp_path)[0].write(path)
-    assert ab_heal.failures(path) == {"failures": 4, "repeat_failures": 2, "import_failures": 1}
+    assert ab_heal.failures(path) == {"failures": 4, "repeat_failures": 2, "import_failures": 1,
+                                      "suite_runs": 4, "test_commands_refused": 0}
 
 
 def rows(control=3, treatment=1, unsolved=0):
@@ -85,6 +86,35 @@ def test_the_report_applies_the_registered_rule():
         ab_heal.report(rows()[1:])
     drop = [{**r, "kind": "dropped", "cost_usd": 0} for r in rows()[:3]]
     assert ab_heal.report(drop + rows()[3:])["void"]
+
+
+ARCHIVE = ab.REPO / "evals/results/heal_ab_2026-12-22"
+
+
+def test_the_archived_result_is_what_was_registered_and_only_new_fields_were_added():
+    then, now = json.loads((ARCHIVE / "report.json").read_text()), ab_heal.report(ab.read_rows(ARCHIVE / "out.jsonl"))
+    assert then["pass"] is False and {k: now[k] for k in then} == then
+    assert set(now) - set(then) == {"cost_per_solved_usd"}
+    assert now["cost_per_solved_usd"] == {"control": 0.013559, "treatment": 0.006064, "change": -0.5528}
+
+
+def test_repeat_failures_are_also_given_for_runs_that_ran_the_suite():
+    some = [{**r, "suite_runs": int(r["arm"] == "b" or r["instance_id"] < "r08"), "test_commands_refused": 0,
+             "repeat_failures": r["repeat_failures"] if r["arm"] == "b" or r["instance_id"] < "r08" else 0}
+            for r in rows()]
+    got = ab_heal.report(some)["runs_that_ran_the_suite"]
+    assert got["control"] == {"runs": "8/15", "repeat_failures_per_run": 3.5} and got["treatment"]["runs"] == "15/15"
+    none = ab_heal.report([{**r, "suite_runs": 0, "green": False} for r in some])
+    assert none["runs_that_ran_the_suite"]["p"] is None and none["cost_per_solved_usd"]["change"] is None
+
+
+def test_a_refused_test_command_is_counted_and_is_not_a_suite_run(tmp_path):
+    from reckon_mcp.synthetic import Session
+    s = Session("88888888-refused").user("x").call("Bash", {"command": ".venv/bin/python -m pytest -q"},
+                                                    "This command requires approval", is_error=True)
+    s.write(tmp_path / "s.jsonl")
+    got = ab_heal.failures(tmp_path / "s.jsonl")
+    assert (got["suite_runs"], got["test_commands_refused"], got["failures"]) == (0, 1, 0)
 
 
 def test_fisher_matches_known_values():

@@ -10,6 +10,10 @@
 
 `--stop-after N` pauses after N runs. After a pause, Ctrl-C or a crash, the same command carries on. Give OUT a folder
 of its own: transcript paths and diffs are written beside it and stay on this machine.
+
+Finished on 2026-12-22 (evals/results/heal_ab_2026-12-22): the registered rule didn't pass. `pass` and the fields it
+came with stay as registered. `cost_per_solved_usd` and `runs_that_ran_the_suite` were added afterwards and decide
+nothing. A new run needs a new registration, whose primary outcomes follow evals/registrations/README.md.
 """
 
 from __future__ import annotations
@@ -29,7 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import small_ab as small  # noqa: E402
 import stretcher_ab as ab  # noqa: E402
 
-from reckon_mcp.ledger import _failure, parse_transcript, same_failure  # noqa: E402
+from reckon_mcp.ledger import _failure, _is_test, parse_transcript, same_failure  # noqa: E402
+from reckon_mcp.plateau import parse_test_counts  # noqa: E402
 from reckon_mcp.stretcher import WorkerRun, transcripts_of  # noqa: E402
 from reckon_mcp.synthetic import Session  # noqa: E402
 
@@ -85,16 +90,27 @@ def build(box: Path, label: str) -> None:
 
 
 def failures(transcript: Path) -> dict:
-    """Failed Bash calls, and how many of them failed the way an earlier one in the session had."""
+    """Failed Bash calls, and how many of them failed the way an earlier one in the session had. Also how often the
+    suite ran, and how often the permission list refused a test command: a session that can't run the tests can't
+    repeat a failure."""
     seen: list[tuple] = []
-    repeats = imports = 0
+    repeats = imports = suites = refused = 0
     for c in parse_transcript(transcript).calls:
-        if c.name == "Bash" and c.is_error and not c.refused:
+        if c.name != "Bash":
+            continue
+        text = f"{c.output}\n{c.tail}"
+        no_import = "No module named 'till'" in text
+        if c.refused:
+            refused += _is_test(str(c.input.get("command", "")))
+            continue
+        suites += not no_import and parse_test_counts(text) is not None
+        if c.is_error:
             this = _failure(c)
             repeats += any(same_failure(old, this) for old in seen)
-            imports += "No module named 'till'" in f"{c.output}\n{c.tail}"
+            imports += no_import
             seen.append(this)
-    return {"failures": len(seen), "repeat_failures": repeats, "import_failures": imports}
+    return {"failures": len(seen), "repeat_failures": repeats, "import_failures": imports, "suite_runs": suites,
+            "test_commands_refused": refused}
 
 
 def measure(box: Path, head: str, run: WorkerRun) -> dict:
@@ -135,7 +151,30 @@ def report(rows: list[dict]) -> dict:
         "only_the_source_is_right": counts(lambda r: r["source_right"] and not r["green"]),
         "stopped_by_a_cap": counts(lambda r: bool(r["stops"][0])),
         "total_usd": round(sum(r["cost_usd"] for r in rows), 4),
+        **derived(c, t),
     }
+
+
+def derived(c: list[dict], t: list[dict]) -> dict:
+    """Added after the first run was reported. None of it is part of the registered rule."""
+    def per_solved(rs: list[dict]) -> float | None:
+        n = sum(r["green"] for r in rs)
+        return round(sum(r["cost_usd"] for r in rs) / n, 6) if n else None
+
+    x, y = per_solved(c), per_solved(t)
+    out: dict = {"cost_per_solved_usd": {small.CONTROL: x, small.TREATMENT: y,
+                                         "change": round(y / x - 1, 4) if x and y else None}}
+    if all("suite_runs" in r for r in [*c, *t]):  # rows from before 2026-12-23 don't say
+        ran = {k: [r["repeat_failures"] for r in rs if r["suite_runs"]]
+               for k, rs in ((small.CONTROL, c), (small.TREATMENT, t))}
+        out["runs_that_ran_the_suite"] = {
+            **{k: {"runs": f"{len(v)}/{len(rs)}",
+                   "repeat_failures_per_run": round(statistics.mean(v), 4) if v else None}
+               for (k, v), rs in zip(ran.items(), (c, t), strict=True)},
+            "p": small.permutation(*ran.values()) if all(ran.values()) else None,
+            "runs_with_a_refused_test_command": {k: sum(r["test_commands_refused"] > 0 for r in rs) for k, rs in (
+                (small.CONTROL, c), (small.TREATMENT, t))}}
+    return out
 
 
 def fake(body: dict) -> list:

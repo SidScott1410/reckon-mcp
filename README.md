@@ -122,6 +122,7 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 | Hard tasks need the big model | Haiku or Sonnet finished 29 of 30 tasks, including 7 of the 8 in the hard group | the cheap model goes first, and Opus is the backstop |
 | Give Opus a cheaper worker and it will use it | it delegated 0 of 10, then [1 of 10](evals/results/delegation_probe_2026-12-22/README.md) once it could see the whole tool | showing it the tool isn't enough; the saving is lost in the handover, not the worker |
 | Stuck agents patch in circles | in 108 live runs on four traps, none did; the loops we saw were the same failure repeating | the breaker focuses on repeats, and the search for a live plateau goes on |
+| Guardrails from `reckon heal` mean fewer repeat failures | [not shown](evals/results/heal_ab_2026-12-22/README.md): 1.2 per run with them, 1.0 without (p = 0.69). Sessions with them finished 15 of 15 times against 8 of 15 (p = 0.0063), at 55% less per solved task, but all 7 misses came from our test's permissions refusing the test command, not from the repo's traps | we don't claim a benefit yet; the setup gets fixed and the test repeated |
 | A warning makes every run shorter | typical runs didn't change; the spread between runs more than halved | this is insurance against the bad session |
 
 **What we're working on**
@@ -436,6 +437,6 @@ npx @modelcontextprotocol/inspector .venv/bin/reckon-mcp
 
 ## Status
 
-v0.3.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: telling a new error in the same test apart from the same failure; a live setting where models plateau unaided (none in 108 trap runs or 80 SWE-bench runs); A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring whether `reckon heal`'s guardrails reduce repeat traps in later sessions.
+v0.3.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: telling a new error in the same test apart from the same failure; a live setting where models plateau unaided (none in 108 trap runs or 80 SWE-bench runs); A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and repeating the [`reckon heal` A/B](evals/results/heal_ab_2026-12-22/README.md), whose first run was inconclusive.
 
 Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.

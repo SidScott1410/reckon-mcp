@@ -1,0 +1,46 @@
+{
+ "void": false,
+ "dropped": [],
+ "pass": false,
+ "primary_repeat_failures_per_run": {
+  "control": 1.0,
+  "treatment": 1.2,
+  "p": 0.687
+ },
+ "turns": {
+  "control": 15.0667,
+  "treatment": 14.8667,
+  "p": 0.93935
+ },
+ "cost_usd": {
+  "control": 0.0072,
+  "treatment": 0.0061,
+  "p": 0.18515
+ },
+ "any_repeat_failure": {
+  "control": "8/15",
+  "treatment": "15/15",
+  "p": 0.0063
+ },
+ "hit_the_import_trap": {
+  "control": "1/15",
+  "treatment": "0/15",
+  "p": 1.0
+ },
+ "solved": {
+  "control": "8/15",
+  "treatment": "15/15",
+  "p": 0.0063
+ },
+ "only_the_source_is_right": {
+  "control": "7/15",
+  "treatment": "0/15",
+  "p": 0.0063
+ },
+ "stopped_by_a_cap": {
+  "control": "0/15",
+  "treatment": "0/15",
+  "p": 1.0
+ },
+ "total_usd": 0.1994
+}
