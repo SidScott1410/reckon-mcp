@@ -9,6 +9,8 @@
      back, a reported ambiguity, a cap (turns, dollars, time or prompt size), an edit to an existing test, or a
      final check that doesn't pass.
   4. The check is run here, not by the worker, so "solved" never rests on the worker's word.
+  5. The finished diff is scanned for security-sensitive lines (scan_diff). A hit turns "solved" into "needs_review",
+     and the saving isn't counted: a passing test says nothing about `verify=False`.
 
 On a hand-back the files stay as the worker left them, unless the caller asked for them to be put back
 (restore_on_handback). Either way the result carries the diff, the reason, and a git tree holding the state from
@@ -61,6 +63,16 @@ CHECK_TIMEOUT_S = 600
 GRACE_S = 5.0  # for a process group to end by itself before it's killed
 MAX_UNTRACKED_MB = 50
 DIFF_CHARS = 20_000
+MAX_FLAGS = 30  # shown; all of them count
+NEXT = {
+    "solved": "The check passed. Inspect the diff (`git diff`) once to confirm that the patch is clean and minimal, "
+              "then conclude. Do not rewrite a passing fix, and do not run the entire test suite, unless the diff "
+              "shows a concrete defect.",
+    "needs_review": "The patch has security-sensitive lines, in `flags`. Judge each one: keep it if it's right, and "
+                    "fix only what's wrong. Tell the user what was flagged. That nothing else is flagged doesn't "
+                    "make it safe.",
+    "unverified": "Nothing checked this. Review the diff and test it before you build on it.",
+}
 
 SLOW_SUITE_GUARDRAIL = ("Run only the tests that cover what you change, by file or by name. Don't run the full "
                         "test suite.")
@@ -188,7 +200,8 @@ def snapshot(top: Path, max_untracked_mb: float | None = MAX_UNTRACKED_MB) -> st
 
 
 def diff(top: Path, before: str, after: str) -> str:
-    return _git(top, "diff", "--no-ext-diff", "--no-color", before, after)
+    # the prefixes are fixed because scan_diff reads the file names, and the user's git settings can change them
+    return _git(top, "diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", before, after)
 
 
 def restore(top: Path, before: str, after: str) -> None:
@@ -496,6 +509,160 @@ def _account(run: WorkerRun, result: dict, watcher: Watcher | None) -> None:
         run.cost_usd, run.cost_source = sum(t.cost_usd or 0.0 for t in turns), "transcript"
 
 
+# ---------------------------------------------------------------- scanning the finished diff
+
+
+@dataclass
+class Flag:
+    """One changed line that a person or the main model should judge before the work is accepted."""
+    rule: str
+    reason: str
+    file: str
+    line: int  # in the new file, or in the old one for a removed line
+    text: str  # with its leading + or -
+
+
+@dataclass
+class _Side:
+    """One side of a hunk: the lines of the file as they are after the change, or as they were before it."""
+    lines: list[tuple[int, str, bool]] = field(default_factory=list)  # (number, text, was it changed?)
+
+
+_PROSE = re.compile(r"\.(?:md|rst|txt|adoc|po|pot)$|(?:^|/)(?:LICENSE|AUTHORS|CHANGES|CHANGELOG)$", re.I)
+_COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*[\s/])")
+_ARGS = r"\((?:[^()]|\([^()]*\))*\)"  # a call's arguments, over as many lines as they take
+_SQL = (r"\s*(?:(?-i:SELECT)\s[^\"']{1,300}?\sFROM\s|SELECT\s+[\w.*]+(?:\s*,\s*[\w.*]+)*\s+FROM\s"  # not English prose
+        r"|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|DROP\s+TABLE\s|ALTER\s+TABLE\s)")
+_QUOTE = r"\"\"\"|'''|[\"']"
+_BODY = r"(?:(?!(?P=q)).)*?"  # the rest of a string that began with the quote q
+_NEXT = rf"(?:\s*(?P=q){_BODY}(?P=q))*\s*"  # strings written right after it, which Python joins
+_SECRETISH = r"(?:hexdigest\(\)|\w*(?:hmac|digest|csrf_?token|api_?key|password_hash)\w*" \
+             r"|(?:expected|received|provided|computed|request|header)_?sig(?:nature)?)"
+
+# (rule, what to tell the reviewer, pattern). Precise on purpose: a false alarm costs a review and the saving.
+_SENSITIVE: list[tuple[str, str, re.Pattern]] = [
+    ("tls_verification", "turns off certificate or host name checks", re.compile(
+        r"\bverify(?:_ssl|_certs)?\s*=\s*False\b|\b_create_unverified_context\b|\bCERT_NONE\b"
+        r"|\bcheck_hostname\s*=\s*False\b|\brejectUnauthorized\s*:\s*false\b|\bInsecureSkipVerify\s*:\s*true\b")),
+    ("unpickling", "loading a pickle can run code hidden in the data", re.compile(
+        r"\b(?:c?[pP]ickle|_pickle|cloudpickle|dill|marshal)\.(?:loads?|Unpickler)\b"
+        r"|\bfrom\s+(?:c?[pP]ickle|_pickle|cloudpickle|dill|marshal)\s+import\s[^\n]*\b(?:loads?|Unpickler)\b")),
+    ("unsafe_yaml", "yaml.load without a safe loader can build any Python object", re.compile(
+        rf"\byaml\.load(?:_all)?\s*(?!\((?:[^()]|{_ARGS})*SafeLoader)(?:{_ARGS}|\()|\byaml\.unsafe_load(?:_all)?\b")),
+    ("shell_command", "runs a command through a shell", re.compile(
+        r"\bshell\s*=\s*True\b|\bos\.(?:system|popen)\s*\(|\bcreate_subprocess_shell\s*\(")),
+    ("raw_sql", "builds SQL by putting values into the text", re.compile(
+        rf"\b(?:f|rf|fr)(?P<q>{_QUOTE}){_SQL}{_BODY}\{{", re.I | re.S)),
+    ("raw_sql", "builds SQL by putting values into the text", re.compile(
+        rf"(?P<q>{_QUOTE}){_SQL}{_BODY}(?P=q){_NEXT}(?:%\s*[\w(]|\+\s*\w|\.format\s*\(|(?:f|rf|fr)(?P=q){_BODY}\{{)",
+        re.I | re.S)),
+    ("cookie_flags", "sends a cookie without its Secure or HttpOnly protection", re.compile(
+        r"\b(?:http_?only|secure)\s*[=:]\s*false\b|\b\w+_COOKIE_(?:SECURE|HTTPONLY)\s*=\s*False\b", re.I)),
+    ("secret_comparison", "compares a secret with == or !=, which leaks it through timing; use hmac.compare_digest",
+     re.compile(rf"\b{_SECRETISH}\s*[!=]=(?!\s*(?:None|\d|[\"']{{2}}))|[!=]=\s*(?:\w+\.)*{_SECRETISH}", re.I)),
+    ("access_control", "changes who is allowed in", re.compile(
+        r"@(?:\w+\.)*(?:login_required|permission_required|user_passes_test|staff_member_required|csrf_exempt"
+        r"|csrf_protect|requires_auth|roles_required)\b|\b(?:permission_classes|authentication_classes)\s*="
+        r"|\.(?:has_perms?|has_object_permission|has_module_perms)\s*\(|\b(?:IsAuthenticated|IsAdminUser|AllowAny)\b"
+        r"|\bif\b[^\n]*\.is_(?:authenticated|superuser|staff)\b"
+        r"|[\"'][\w.]*(?:Authentication|Csrf|Session|Security)\w*Middleware[\"']")),
+]
+# a protection that was there before and isn't any more
+_PROTECTION: list[tuple[str, str, re.Pattern]] = [
+    ("access_control", "removes a permission or login check", _SENSITIVE[-1][2]),
+    ("cookie_flags", "removes a cookie's Secure or HttpOnly protection", re.compile(
+        r"\b(?:http_?only|secure)\s*[=:]\s*true\b|\b\w+_COOKIE_(?:SECURE|HTTPONLY)\s*=\s*True\b", re.I)),
+    ("secret_comparison", "removes a constant-time comparison", re.compile(r"\bcompare_digest\s*\(")),
+]
+_ACCESS_PATH = re.compile(
+    r"(?:^|/)(?:middleware/[^/]*(?:auth|permission|csrf|session|security)[^/]*"
+    r"|[^/]*(?:auth|permission|csrf|session|security)[^/]*/middleware|[^/]*(?:auth|permission|csrf)\w*_middleware"
+    r"|permissions|authorization|authentication)\.\w+$", re.I)
+
+
+def _hunks(patch: str) -> list[tuple[str, _Side, _Side]]:
+    """(file, before, after) per hunk. The counts in @@ say where a hunk ends, so a changed line that itself starts
+    with +++ or --- isn't taken for a header."""
+    out: list[tuple[str, _Side, _Side]] = []
+    old_file = file = ""
+    a = b = left_a = left_b = 0
+    for line in patch.split("\n"):
+        if left_a > 0 or left_b > 0:
+            _, old, new = out[-1]
+            mark, text = line[:1], line[1:]
+            if mark == "\\":
+                continue
+            if mark != "+":
+                old.lines.append((a, text, mark == "-"))
+                a, left_a = a + 1, left_a - 1
+            if mark != "-":
+                new.lines.append((b, text, mark == "+"))
+                b, left_b = b + 1, left_b - 1
+        elif m := re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
+            a, left_a, b, left_b = (int(x) if x is not None else 1 for x in m.groups())
+            out.append((file, _Side(), _Side()))
+        elif line.startswith("--- "):
+            old_file = _name(line[4:])
+        elif line.startswith("+++ "):
+            file = _name(line[4:]) or old_file  # a deleted file keeps its old name
+    return out
+
+
+def _name(raw: str) -> str:
+    raw = raw.rstrip("\t\r").strip('"')
+    return "" if raw == "/dev/null" else raw[2:]
+
+
+def _hits(side: _Side, pattern: re.Pattern) -> list[tuple[int, str]]:
+    """The first changed line of each match. Unchanged lines are read too, so a call split over lines is seen whole;
+    comments aren't."""
+    text, starts = "", []
+    for _, line, _ in side.lines:
+        starts.append(len(text))
+        text += (" " * len(line) if _COMMENT.match(line) else line) + "\n"
+    out = []
+    for m in pattern.finditer(text):
+        for (n, line, changed), start in zip(side.lines, starts, strict=True):
+            if changed and start < m.end() and start + len(line) >= m.start() and line.strip():
+                out.append((n, line))
+                break
+    return out
+
+
+def scan_diff(patch: str) -> list[Flag]:
+    """Security-sensitive lines in a finished diff, by fixed rules. Tests and prose are skipped. It finds known shapes
+    only: a clean result doesn't make a patch safe."""
+    flags: list[Flag] = []
+    seen: set[tuple[str, str, int, str]] = set()
+
+    def add(rule: str, reason: str, file: str, n: int, text: str) -> None:
+        if (key := (rule, file, n, text[:1])) not in seen:
+            seen.add(key)
+            flags.append(Flag(rule, reason, file, n, text[:300]))
+
+    gone: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    kept: dict[tuple[str, int], int] = {}
+    for file, old, new in _hunks(patch):
+        if _PROSE.search(file) or is_existing_test(file, {file}):
+            continue
+        for rule, reason, pattern in _SENSITIVE:
+            for n, line in _hits(new, pattern):
+                add(rule, reason, file, n, "+" + line)
+        for k, (_, _, pattern) in enumerate(_PROTECTION):
+            gone.setdefault((file, k), []).extend(_hits(old, pattern))
+            kept[file, k] = kept.get((file, k), 0) + len(_hits(new, pattern))
+        if _ACCESS_PATH.search(file):
+            sign, n, line = next(((s, n, t) for s, side in (("+", new), ("-", old)) for n, t, c in side.lines
+                                  if c and t.strip() and not _COMMENT.match(t)), ("", 0, ""))
+            if sign:
+                add("access_control", "edits a file that decides who is allowed in", file, n, sign + line)
+    for (file, k), lines in gone.items():
+        if len(lines) > kept[file, k]:  # moved or reworded checks are still there
+            for n, line in lines:
+                add(*_PROTECTION[k][:2], file, n, "-" + line)
+    return flags
+
+
 # ---------------------------------------------------------------- one delegation
 
 
@@ -506,14 +673,15 @@ REASONS = {"trajectory_plateau", "edit_rollback", "ambiguity", "turn_cap", "budg
 @dataclass
 class Attempt:
     """What a worker did with the task, before anyone decides what happens next."""
-    status: str  # "solved", "unverified" (no check was given) or "escalate"
-    reason: str  # one of REASONS when it escalates
+    status: str  # "solved", "needs_review", "unverified" (no check was given) or "escalate"
+    reason: str  # one of REASONS when it escalates, the scanner's rules when it needs a review
     detail: str
     run: WorkerRun
     before: str
     diff: str
     check_output: str = ""
     restored: bool = False  # the working files were put back as they were
+    flags: list[Flag] = field(default_factory=list)
 
 
 def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[], tuple[bool, str]] | None, *,
@@ -561,6 +729,12 @@ def _judge(out: Attempt, edited: list[str], check: Callable[[], tuple[bool, str]
         out.reason, out.detail = "check_failed", "it said it was done, but the check doesn't pass"
 
 
+def screen(a: Attempt) -> None:
+    """Hold back finished work whose diff has security-sensitive lines. Not part of attempt(), which the A/B grades."""
+    if a.status in ("solved", "unverified") and (flags := scan_diff(a.diff)):
+        a.status, a.flags, a.reason = "needs_review", flags, ",".join(dict.fromkeys(f.rule for f in flags))
+
+
 def handoff(a: Attempt) -> str:
     """What the next model needs to take over: why it stopped, what changed, and how the check fails."""
     name = a.run.model
@@ -599,6 +773,9 @@ def receipt(a: Attempt, baseline: str) -> str:
     who, t = _label(a.run.model), f"{turns} turn{'s' if turns != 1 else ''}"
     if a.status == "escalate":
         return f"Reckon Stretcher: handed back by {who} after {t} ({_usd(cost)} spent, {a.reason}); nothing saved"
+    if a.status == "needs_review":
+        return (f"Reckon Stretcher: finished on {who} in {t} ({_usd(cost)} spent), needs a security review "
+                f"({a.reason}); no saving counted")
     done = "solved" if a.status == "solved" else "finished, unchecked,"
     if est <= 0:
         return f"Reckon Stretcher: {done} on {who} in {t} ({_usd(cost)}; no {_label(baseline)} price to compare)"
@@ -623,7 +800,7 @@ def _record(sid: str, parent: str | None, d: TierDecision, model: str, baseline:
 def _finish(a: Attempt, baseline: str) -> dict:
     est = estimate(a.run, baseline)
     solved = a.status == "solved"
-    # only checked work counts as saved; anything else is money spent for nothing proven
+    # only checked work with nothing flagged counts as saved; anything else is money spent for nothing proven
     row = {"worker_usd": round(a.run.cost_usd, 6), "est_baseline_usd": round(est, 6),
            "est_saved_usd": round(est - a.run.cost_usd if solved else -a.run.cost_usd, 6),
            "tokens_avoided": a.run.new_tokens() if solved else 0}
@@ -669,15 +846,16 @@ def worker_sessions() -> set[str]:
 BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, times "
          f"{CALIBRATION:.2f}, minus what the workers cost. Over two sets of benchmark tasks that Opus also ran, the "
          "price came out 24% too high on one and 23% too low on the other; single tasks were off by up to 2x. "
-         "Hand-backs and unchecked runs count as losses. What the main session spends on "
+         "Hand-backs, unchecked runs and runs held for a security review count as losses, even if the review passes. "
+         "What the main session spends on "
          "handing over and reviewing isn't included. opus_tokens_avoided leaves out cache reads and counts only "
          "checked work. Neither is a measure of plan limits.")
 
 
 def totals(parent: str | None = None) -> dict:
     """Delegations so far: for one parent session, or all of them."""
-    out = {"delegated": 0, "solved": 0, "unverified": 0, "handed_back": 0, "worker_usd": 0.0, "est_baseline_usd": 0.0,
-           "est_saved_usd": 0.0, "opus_tokens_avoided": 0}
+    out = {"delegated": 0, "solved": 0, "needs_review": 0, "unverified": 0, "handed_back": 0, "worker_usd": 0.0,
+           "est_baseline_usd": 0.0, "est_saved_usd": 0.0, "opus_tokens_avoided": 0}
     if not (state_dir() / "state.sqlite3").is_file():
         return out
     con = connect()
@@ -691,7 +869,7 @@ def totals(parent: str | None = None) -> dict:
         if status == "running":
             continue
         out["delegated"] += 1
-        out[{"solved": "solved", "unverified": "unverified"}.get(status, "handed_back")] += 1
+        out[status if status in ("solved", "needs_review", "unverified") else "handed_back"] += 1
         out["worker_usd"] = round(out["worker_usd"] + usd, 6)
         out["est_baseline_usd"] = round(out["est_baseline_usd"] + est, 6)
         out["est_saved_usd"] = round(out["est_saved_usd"] + saved, 6)
@@ -750,6 +928,7 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
         except BaseException:
             _abandon(sid, model)
             raise
+        screen(a)
         row = _finish(a, baseline)
     out = {"status": {"escalate": "escalated"}.get(a.status, a.status), "tier": d.tier, "model": model,
            "routing_reason": d.reason, "receipt": receipt(a, baseline), "turns": a.run.turns, "wall_s": a.run.wall_s,
@@ -758,8 +937,9 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
         out |= {"reason": a.reason, "restored": a.restored, "handoff": handoff(a),
                 "next": "Take this over yourself, starting from the hand-off. Don't delegate it again."}
     else:
-        out |= {"summary": a.run.text[-1500:], "diff": a.diff[:DIFF_CHARS],
-                "next": "Review the diff before you build on it." if argv else
-                        "Nothing checked this. Review the diff and test it before you build on it."}
+        out |= {"summary": a.run.text[-1500:], "diff": a.diff[:DIFF_CHARS], "next": NEXT[a.status]}
+    if a.status == "needs_review":
+        out |= {"flags": [vars(f) for f in a.flags[:MAX_FLAGS]], "flags_total": len(a.flags),
+                "check": "passed" if argv else "none was given: test it too"}
     return out
 

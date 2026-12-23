@@ -43,7 +43,31 @@ from .plateau import PLATEAU_CYCLES, PlateauTracker
 from .pricing import tokenprice_available
 from .routing import recommend
 
-mcp = MCPServer("reckon-mcp", extensions=[Skills(Path(__file__).parent / "skills")])
+# In the first request of every session, `claude -p` included, where the skill isn't loaded. Kept short, because clients
+# may cut long ones; test_real_cli.py checks that Claude Code passes on all of it.
+INSTRUCTIONS = """\
+Delegation rule for `stretch_delegate` (mcp__reckon__stretch_delegate). Decide it on your first turn.
+
+If the request has a named failing test, a traceback, or a bounded bug or feature that a command can verify, call \
+`stretch_delegate` immediately, before you open or edit any source file. A small or familiar fix is not an exception. \
+Pass the user's own text as `task` and the narrowest test command as `verify_command`.
+
+Keep the work yourself only if:
+- the user gave you the exact code edit to make
+- it involves security, authentication, permissions, secrets or input validation
+- it asks for architecture or design
+- the requirements are ambiguous or undecided, even if a test fails
+
+When it returns:
+- status "solved": the server ran the check and it passed. Inspect the diff (`git diff`) once to confirm that the \
+patch is clean and minimal, then conclude. Do not rewrite a passing fix, and do not run the entire test suite, unless \
+the diff shows a concrete defect.
+- status "needs_review": the patch has security-sensitive lines, listed in `flags`. Judge each one before you accept \
+it, and tell the user what was flagged.
+- status "escalated": take over from `handoff`. Don't delegate it again.
+"""
+
+mcp = MCPServer("reckon-mcp", instructions=INSTRUCTIONS, extensions=[Skills(Path(__file__).parent / "skills")])
 
 HEALTH_WINDOW_MIN = 30
 
@@ -197,13 +221,16 @@ def estimate_deployment_frontier(model: str, prompt_tokens: int, output_tokens: 
     return estimate_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms, batch, arrival_rps).model_dump()
 
 
-@mcp.tool()
+# Claude Code defers MCP tools: without this mark the model sees only the tool's name until it looks it up.
+@mcp.tool(meta={"anthropic/alwaysLoad": True})
 async def stretch_delegate(task: str, ctx: Context, verify_command: str | None = None,
                            files: list[str] | None = None, project_dir: str | None = None,
                            may_edit_tests: bool = False, restore_on_handback: bool = False) -> dict:
-    """Run one bounded coding sub-task on a cheaper model (Haiku, or Sonnet for wider work) in this checkout, to
-    save Opus tokens. Use it for mechanical work a command can check: a failing test, a traceback, a lint or type
-    error, or a one- or two-file change with clear acceptance criteria. Keep design, ambiguity and security work.
+    """Run one bounded coding task on a cheaper model (Haiku, or Sonnet for wider work) in this checkout, to save
+    Opus tokens. Call it on your first turn, before opening or editing source files, whenever there is a named failing
+    test, a traceback, or a bounded bug or feature that a command can verify. That can be the user's whole request;
+    the worker finds the cause itself. Keep it only if the user gave the exact edit, or for security, auth, design or
+    ambiguous work.
 
     task: self-contained instructions; the worker sees none of this conversation.
     verify_command: the narrowest test, lint or type-check command that proves it, with no pipes or `&&`.
@@ -212,8 +239,8 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
 
     The worker is stopped and the task handed back if it stalls (two edit-test cycles with no more tests passing, a
     rolled-back edit), reports an ambiguity, edits an existing test, hits a cap, or fails the check. status is
-    solved, unverified, escalated (take over from `handoff`) or keep (not delegated). Don't edit the same files
-    until it returns. Show the user the `receipt`.
+    solved (inspect the diff, then conclude), needs_review (judge the lines in `flags`), unverified, escalated (take
+    over from `handoff`) or keep (not delegated). Don't edit the same files until it returns. Show the `receipt`.
     """
     path = await anyio.to_thread.run_sync(current_transcript)
     traj = await anyio.to_thread.run_sync(parse_transcript, path) if path else None

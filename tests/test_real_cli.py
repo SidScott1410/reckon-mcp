@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 from fake_api import FakeApi, Step
 
+from reckon_mcp import server
 from reckon_mcp.ledger import refused_before_running
+from reckon_mcp.router import MODEL
 from reckon_mcp.stretcher import Limits, stretch
 
 pytestmark = pytest.mark.skipif(not shutil.which("claude"), reason="Claude Code isn't installed")
@@ -237,3 +239,59 @@ def test_server_instructions_reach_the_model_in_headless_mode(api, repo, tmp_pat
                    stdin=subprocess.DEVNULL, capture_output=True)
     assert "# MCP Server Instructions" in json.dumps(api.seen[0])
     assert "Hand small fixes to stretch_delegate first." in json.dumps(api.seen[0])
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_opus_gets_the_rule_and_the_whole_delegate_tool_in_its_first_request(api, tmp_path, monkeypatch, marked):
+    """Installed as the README says, in a session with tool search on. Without the mark only the name is sent."""
+    monkeypatch.delenv("ENABLE_TOOL_SEARCH", raising=False)
+    exe = Path(sys.executable).with_name("reckon-mcp")
+    if not marked:
+        exe = tmp_path / "unmarked"
+        exe.write_text(f"#!{sys.executable}\nfrom reckon_mcp import server\n"
+                       "server.mcp._tool_manager.get_tool('stretch_delegate').meta = None\nserver.main()\n")
+        exe.chmod(0o755)
+    project = tmp_path / "project"
+    project.mkdir()
+    subprocess.run(["claude", "mcp", "add", "--scope", "user", "reckon", "--", str(exe)], cwd=project, check=True,
+                   capture_output=True)
+    api.steps = ["Done."]
+    subprocess.run(["claude", "-p", "hi", "--model", MODEL["opus"]], cwd=project, check=True, capture_output=True,
+                   stdin=subprocess.DEVNULL, timeout=60)
+    first = api.seen[0]
+    sent = {t["name"]: t for t in first["tools"] if t["name"].startswith("mcp__")}
+    deferred = {f"mcp__reckon__{t.name}" for t in server.mcp._tool_manager.list_tools()} - set(sent)
+    assert first["model"] == MODEL["opus"] and "ToolSearch" in {t["name"] for t in first["tools"]}
+    assert all(name in json.dumps(first["messages"]) for name in deferred)  # the server was up: these are names only
+    # all of the instructions, to the last line
+    assert json.dumps(server.INSTRUCTIONS.strip())[1:-1] in json.dumps(first)
+    name = "mcp__reckon__stretch_delegate"
+    assert name in server.INSTRUCTIONS and set(sent) == ({name} if marked else set())
+    if marked:
+        tool = server.mcp._tool_manager.get_tool("stretch_delegate")
+        assert not sent[name].get("defer_loading")
+        assert sent[name]["description"].split() == tool.description.split()  # whole, not cut short
+        assert set(sent[name]["input_schema"]["properties"]) == set(tool.parameters["properties"])
+
+
+def test_a_delegation_through_the_real_client_ends_with_the_solved_guidance(api, repo, tmp_path):
+    """Opus calls the tool on turn 1; what comes back tells it to conclude."""
+    name = "mcp__reckon__stretch_delegate"
+
+    class Script(list):
+        def __getitem__(self, k):
+            if api.seen[-1]["model"] == MODEL["opus"]:
+                return (name, {"task": TASK, "verify_command": VERIFY}) if k == 0 else "Done."
+            return [read(repo), edit(repo, "a - b", "a + b"), "Fixed the sign."][min(k, 2)]
+
+        def __len__(self):
+            return 99
+
+    api.steps = Script()
+    config = json.dumps({"mcpServers": {"reckon": {"command": str(Path(sys.executable).with_name("reckon-mcp"))}}})
+    subprocess.run(["claude", "-p", TASK, "--model", MODEL["opus"], "--strict-mcp-config", "--mcp-config", config,
+                    "--allowedTools", name], cwd=repo, check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                   timeout=90)
+    back = json.dumps([r["messages"] for r in api.seen if r["model"] == MODEL["opus"]][-1])
+    assert "a + b" in (repo / "calc.py").read_text()
+    assert "Do not rewrite a passing fix, and do not run the entire test suite" in back

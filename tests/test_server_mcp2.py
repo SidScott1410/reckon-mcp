@@ -97,3 +97,49 @@ def test_tool_inputs_do_not_expose_internals():
     assert tools["heal_guardrails"] == {"project_dir", "all_projects"}
     assert tools["stretch_delegate"] == {"task", "verify_command", "files", "project_dir", "may_edit_tests",
                                          "restore_on_handback"}
+
+
+def test_only_the_delegate_tool_asks_to_be_loaded_up_front():
+    """Claude Code reads this mark; test_real_cli.py shows that it works. The other tools stay deferred."""
+    async def go(c):
+        return {t.name for t in (await c.list_tools()).tools if (t.meta or {}).get("anthropic/alwaysLoad")}
+
+    assert run(go, "auto")[0] == run(go, "legacy")[0] == {"stretch_delegate"}
+
+
+SKILL = (Path(server.__file__).parent / "skills/rate-limit-stretcher/SKILL.md").read_text()
+TOOL = server.mcp._tool_manager.get_tool("stretch_delegate").description
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_client_gets_the_servers_instructions(mode):
+    async def go(c):
+        return c.instructions
+
+    assert run(go, mode)[0] == server.INSTRUCTIONS and len(server.INSTRUCTIONS) < 2000
+
+
+@pytest.mark.parametrize("text", [server.INSTRUCTIONS, SKILL], ids=["instructions", "skill"])
+def test_the_delegation_rule_has_its_trigger_its_exceptions_and_no_small_fix_loophole(text):
+    flat = " ".join(text.split())
+    for part in ("named failing test, a traceback, or a bounded bug or feature that a command can verify",
+                 "before you open or edit any source file", "A small or familiar fix is not an exception",
+                 "the user gave you the exact code edit to make", "security", "permissions", "architecture or design",
+                 "the requirements are ambiguous or undecided, even if a test fails"):
+        assert part in flat
+    for loophole in ("few lines", "small fix", "costs more than doing it", "already know"):
+        assert loophole not in flat.lower()
+
+
+@pytest.mark.parametrize("text", [server.INSTRUCTIONS, SKILL], ids=["instructions", "skill"])
+def test_both_texts_say_to_conclude_after_solved_and_to_judge_flags(text):
+    flat = " ".join(text.replace("Don't", "Do not").replace("don't", "do not").split())
+    assert "Inspect the diff (`git diff`) once" in flat and "then conclude" in flat
+    assert "Do not rewrite a passing fix, and do not run the entire test suite, unless the diff shows" in flat
+    assert "needs_review" in flat and "`flags`" in flat and "tell the user what was flagged" in flat
+
+
+def test_the_tools_own_description_agrees():
+    flat = " ".join(TOOL.split())
+    assert "Call it on your first turn, before opening or editing source files" in flat and "needs_review" in flat
+    assert "few lines" not in flat

@@ -127,6 +127,58 @@ def test_time_cap_and_cancel_stop_a_silent_worker(repo, plan):
     assert stretch(TASK, repo, VERIFY, cancel=cancel)["reason"] == "cancelled"
 
 
+def test_solved_tells_the_caller_to_conclude_and_not_redo_the_work(repo, plan):
+    plan(FIX, {"say": "Fixed the sign."})
+    r = stretch(TASK, repo, VERIFY)
+    assert r["status"] == "solved" and "flags" not in r
+    for part in ("Inspect the diff (`git diff`) once", "clean and minimal, then conclude",
+                 "Do not rewrite a passing fix", "do not run the entire test suite",
+                 "unless the diff shows a concrete defect"):
+        assert part in r["next"]
+
+
+def test_a_passing_fix_with_a_sensitive_line_needs_a_review_and_saves_nothing(repo, plan):
+    risky = {"edit": ["calc.py", "def add", "import requests_stub  # noqa\n\n\ndef get(s, u):\n"
+                      "    return s.get(u, verify=False)\n\n\ndef add"]}
+    (repo / "requests_stub.py").write_text("")
+    plan(FIX, risky, {"say": "Fixed."})
+    r = stretch(TASK, repo, VERIFY, parent="p")
+    assert (r["status"], r["check"], r["flags_total"]) == ("needs_review", "passed", 1)
+    (flag,) = r["flags"]
+    assert (flag["rule"], flag["file"]) == ("tls_verification", "calc.py")
+    assert flag["text"] == "+    return s.get(u, verify=False)" and "certificate" in flag["reason"]
+    assert "conclude" not in r["next"] and "Judge each one" in r["next"] and "Tell the user" in r["next"]
+    assert r["est_saved_usd"] == -r["worker_usd"] < 0 and r["tokens_avoided"] == 0
+    assert "needs a security review (tls_verification); no saving counted" in r["receipt"]
+    t = stretcher.totals("p")
+    assert (t["delegated"], t["solved"], t["needs_review"], t["handed_back"]) == (1, 0, 1, 0)
+    assert t["est_saved_usd"] < 0 and t["opus_tokens_avoided"] == 0
+    assert "verify=False" in (repo / "calc.py").read_text()  # left for the reviewer
+
+
+def test_flagged_work_without_a_check_says_so_and_a_failed_worker_is_still_handed_back(repo, plan):
+    risky = {"edit": ["calc.py", "def add", "OPTS = dict(shell=True)\n\n\ndef add"]}
+    plan(risky, {"say": "Done."})
+    r = stretch("In calc.py, add(1, 2) should return 3", repo)
+    assert r["status"] == "needs_review" and r["check"].startswith("none was given")
+    git(repo, "checkout", "-q", "calc.py")
+    r = stretch(TASK, repo, VERIFY)
+    assert (r["status"], r["reason"]) == ("escalated", "check_failed")
+
+
+def test_many_flags_are_cut_but_counted(repo, plan):
+    lines = "\n".join(f"A{i} = dict(shell=True)" for i in range(40))
+    plan(FIX, {"edit": ["calc.py", "def add", f"{lines}\n\n\ndef add"]}, {"say": "Done."})
+    r = stretch(TASK, repo, VERIFY)
+    assert (len(r["flags"]), r["flags_total"]) == (stretcher.MAX_FLAGS, 40)
+
+
+def test_the_scan_reads_file_names_whatever_the_users_git_settings(repo, plan):
+    git(repo, "config", "diff.noprefix", "true")
+    plan(FIX, {"edit": ["calc.py", "def add", "OPTS = dict(shell=True)\n\n\ndef add"]}, {"say": "Done."})
+    assert stretch(TASK, repo, VERIFY)["flags"][0]["file"] == "calc.py"
+
+
 def test_no_check_is_reported_as_unverified_and_saves_nothing(repo, plan):
     plan(FIX)
     r = stretch(TASK, repo)

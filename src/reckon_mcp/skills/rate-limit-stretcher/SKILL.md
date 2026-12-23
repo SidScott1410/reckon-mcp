@@ -1,30 +1,34 @@
 ---
 name: rate-limit-stretcher
-description: Hand bounded, checkable coding sub-tasks to a cheaper model with stretch_delegate and keep the hard ones. Use when a sub-task has a failing test, a stack trace, a lint or type error, or touches one or two files with clear acceptance criteria.
+description: Hand bounded, checkable coding tasks to a cheaper model with stretch_delegate before opening any source file. Use when a request, or a part of one, has a named failing test, a traceback, a lint or type error, or is a bounded bug or feature that a command can verify.
 ---
 
 # Rate-Limit Stretcher
 
 You are the expensive model in this session. Spend yourself on judgement: design, ambiguity, security, and review. Hand mechanical work that a command can check to `stretch_delegate`, which runs it on a cheaper model in this checkout, watches it, and gives it back if it stalls.
 
-## Delegate when all of these hold
+## The rule
 
-1. One command proves the result: a failing test, a linter, or a type checker.
-2. You can state the task in a few sentences without saying "figure out" or "decide".
-3. It should touch one or two files. Three or more goes to a mid-tier model.
+If there is a named failing test, a traceback, or a bounded bug or feature that a command can verify, call `stretch_delegate` on your first turn, before you open or edit any source file.
 
-Good: make a named failing test pass; fix a crash from its traceback; clear lint or type errors; apply a rename or a pattern you have already settled.
+- The task can be the user's whole request, not only a part of it.
+- Finding the cause is the worker's job. You don't need to know it first.
+- A small or familiar fix is not an exception. Most of the saving is in the reading and test runs you don't do.
+- The number of files doesn't rule it out: three or more go to a mid-tier model.
 
-## Keep it yourself when
+If you can see only the tool's name, not its parameters, load it with `ToolSearch` (`select:` and the full name), then call it.
 
-- the task needs a design decision, or you would have to guess what the user wants
-- it touches authentication, cryptography, secrets, permissions or input validation
-- you already know the fix and it's a few lines: delegating costs more than doing it
-- the result can't be checked
+## Keep it yourself only when
+
+- the user gave you the exact code edit to make
+- it involves security: authentication, permissions, cryptography, secrets or input validation
+- it asks for architecture or design
+- the requirements are ambiguous or undecided, even if a test fails
+- no command can check the result
 
 ## How to call it
 
-- `task`: everything the worker needs. It sees none of this conversation. Name the files, the failing test and the expected behaviour.
+- `task`: everything the worker needs. It sees none of this conversation. If the whole request fits, pass on the user's own text, with any issue or traceback. Name the failing test, the expected behaviour, and the files if you know them.
 - `verify_command`: the narrowest command that proves it, such as `pytest -q tests/test_cart.py`. One plain command, with no pipes or `&&`.
 - `files`: the files you expect to change, if you know them.
 
@@ -32,13 +36,14 @@ Don't edit those files until it returns, and run one delegation at a time per ch
 
 ## When it returns
 
-- `solved`: the check passed when the server ran it. Read the diff before you build on it.
+- `solved`: the check passed when the server ran it. Inspect the diff (`git diff`) once to confirm that it is clean and minimal, then conclude. Don't rewrite a passing fix, and don't run the entire test suite, unless the diff shows a concrete defect.
+- `needs_review`: the patch has security-sensitive lines, listed in `flags` with the reasons. Judge each one before you accept it, and tell the user what was flagged. No flags doesn't mean the patch is safe.
 - `unverified`: you gave no check. Test it yourself.
 - `escalated`: take over from `handoff`. The worker's changes are still in the tree, unless you passed `restore_on_handback`. Don't delegate the same task again.
 - `keep`: it wasn't delegated. Do it yourself.
 
 Show the user the `receipt` line as it is. The saving in it is an estimate at list prices, not a measure of their plan's limits.
 
-## Tests, for you too
+## Tests, for work you keep
 
-Run the tests that cover the change, by file or by name. Run the full suite once, before you finish.
+Run the tests that cover the change, by file or by name. Run the full suite once, before you finish. This doesn't apply to a `solved` delegation.
