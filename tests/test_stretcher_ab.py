@@ -177,7 +177,10 @@ def spend(arm, iid):
 
     name = ab.re.sub(r"[^A-Za-z0-9]", "-", ab.os.path.realpath(ab.box_of(arm, iid)))
     s = clean_feature()
-    s.write(ab.default_transcript_dir() / name / "x.jsonl")
+    path = ab.default_transcript_dir() / name / "x.jsonl"
+    s.write(path)
+    now = time.time()
+    ab.os.utime(path, (now, now))  # Linux can stamp a new file a few ms early, before the run it belongs to
     return sum(t.cost_usd for t in ab.parse_transcript(ab.default_transcript_dir() / name / "x.jsonl").turns)
 
 
