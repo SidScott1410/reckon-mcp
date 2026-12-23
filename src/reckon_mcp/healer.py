@@ -31,6 +31,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import __version__
 from .ledger import _SELECTS_TESTS, LedgerReport, _is_test, _runs_tests, audit_file
 
 HEADING = "## Learned Guardrails (Reckon)"
@@ -441,6 +442,7 @@ def _positive(text: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="reckon", description="reckon: spend reports, loop recovery and repo "
                                  "hardening for Claude Code")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="command", required=True)
     h = sub.add_parser("heal", help="learn this repo's recurring agent traps and write CLAUDE.md guardrails")
     h.add_argument("--project-dir", default=".", help="the repo (default: current directory)")

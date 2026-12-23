@@ -1,6 +1,6 @@
 # Why Autonomous Agents Need Economic Proprioception
 
-*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.4*
+*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.6*
 
 **In short.** An agent you have to watch is not autonomous. The sign of a stuck coding agent is not the size of the bill but its shape: the same failure again, or edit after edit that passes no new test. Both are visible in the trace while they happen. reckon-mcp acts on that in four places:
 
@@ -14,7 +14,8 @@ The measurements, and their limits, are under "What reckon-mcp tests" below. In 
 - **Few false alarms:** one alert in 8 real sessions, and one in 80 SWE-bench runs that all succeeded.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
 - **Typical runs are not shortened.**
-- **Cheaper workers.** Sent straight to them, 30 of 30 SWE-bench tasks were solved for $1.82, against $17.13 on Opus alone. When Opus decides for itself it delegates 14 of 15 bounded tasks and saves 14% to 22%, because its own handover and review is now most of the cost.
+- **Cheaper workers.** Sent straight to them, 30 of 30 SWE-bench tasks were solved for $1.82, against $17.13 on Opus alone. When Opus decides for itself it delegates 14 of 15 bounded tasks and saves 14% to 22%, because its own side is now most of the cost. Part of that is a fixed startup cost, covered under "The boot floor" below.
+- **A gate that catches most risky diffs.** On a blind set it flagged 23 of 28 risky changes and none of 28 ordinary ones. It uses fixed rules and no model. What spans several functions, or only shows when the code runs, still needs a person.
 - **Useful memory.** With the right guardrails in `CLAUDE.md`, a solved task cost half as much on one small repo ($0.0053 against $0.0108, p < 0.0001). Completion didn't change.
 - **No live plateau yet.** In 118 live runs on five traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
 
@@ -39,6 +40,23 @@ Three properties make it useful rather than decorative:
 - **Cost-bounded autonomy.** "Work on this until it is done" becomes "work on this while spend keeps buying verified progress". The bound is on unverified spend (dollars since the last passing test or resolved error), not on total spend. A long, productive session should never trip it; a short thrash should.
 - **Interruption with a reason.** A breaker that stops the agent must say why and what to do next. Here it names the loop, its dollar cost, and one recovery step (read the error once, form one hypothesis, change approach), and it tells the user at the same moment.
 - **Routing as a consequence, not a setting.** Once spend is visible per task, "should this subtask run on a smaller model, or on self-hosted silicon?" becomes a question with a priced answer. The answer can be no. If the cheaper path cannot meet the latency target, its cost per served token is undefined rather than low.
+
+## The boot floor
+
+On the 11 small tasks a worker solved in our second delegation probe, Opus's side cost 65% of what Opus alone would have. We set out to get that under 30% with a shorter handover. [Replaying the recordings offline](evals/results/handover_replay_2026-12-23/README.md) showed why that can't work on tasks this small: 36% of the solo cost, about $0.14 a session, is Claude Code loading its own prompt. It's paid before any work starts, whether Opus delegates or not.
+
+So there are two numbers, and they answer different questions:
+
+| Opus's share of the solo cost | Recorded | Projected with v0.6 |
+|---|---|---|
+| **Total**, a fresh session per small task | 65% | 46%: 36% startup and 10% oversight |
+| **Incremental**, startup left out on both sides | 45% | **15%** |
+
+The incremental number is the one a design can change. v0.6 goes after it by moving the handover from the model to the server. Opus writes one sentence. The signatures, docstrings, imported symbols and failing assertions are read from disk by fixed rules, which is 86% less for Opus to write. Tests that failed before the work no longer count against the worker, and what comes back is 31% shorter.
+
+In a session that's already open, the startup is paid for, so the incremental number is what delegating the next task costs. On a larger task the startup shrinks as a share. Both should come in under 30%. That is a projection: the replay assumes Opus delegates in one sentence and closes in one reply. A live, registered run has to confirm it.
+
+The lesson for agent economics is general. **A fixed cost per session sets a floor under every small task**, and no amount of cleverness in the handover gets below it. The way down is to share the session, or to hand over bigger pieces.
 
 ## What reckon-mcp tests, and what it does not
 
