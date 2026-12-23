@@ -75,17 +75,19 @@ The delegation, `heal` and budget tests were [registered in advance](https://git
 Python 3.11 or newer. With [uv](https://docs.astral.sh/uv/), in one line:
 
 ```bash
-uv tool install git+https://github.com/SidScott1410/reckon-mcp.git
+uv tool install reckon-runtime
 ```
 
 Or with pip, into a venv of its own:
 
 ```bash
 python3 -m venv ~/.venvs/reckon-mcp
-~/.venvs/reckon-mcp/bin/pip install git+https://github.com/SidScott1410/reckon-mcp.git
+~/.venvs/reckon-mcp/bin/pip install reckon-runtime
 ```
 
-> **Don't `pip install reckon-mcp`.** That name on PyPI is held by an unrelated project, so it won't give you this tool. The same goes for `agentcost`.
+For the latest from GitHub, use `git+https://github.com/SidScott1410/reckon-mcp.git` in place of `reckon-runtime`.
+
+> **The PyPI package is `reckon-runtime`, not `reckon-mcp`.** That name is held by an unrelated project. The commands are still `reckon`, `reckon-hook` and `reckon-mcp`.
 
 Prices come from a built-in snapshot. For the optional live price feed, add [tokenprice](https://github.com/SidScott1410/tokenprice) to the same venv:
 

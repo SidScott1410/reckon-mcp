@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]  # the first to read an SPDX license
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "reckon-mcp"
+name = "reckon-runtime"  # reckon-mcp is taken on PyPI; the commands and the import name are unchanged
 version = "0.4.0"
 description = "Economic proprioception for autonomous coding agents: live spend, loop breaking, repo memory and delegation to cheaper models, as an MCP server and hooks for Claude Code."
 readme = "README.md"
