@@ -34,7 +34,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from pydantic import BaseModel, Field
 
-from . import delegations, stretcher
+from . import delegations, hooks, stretcher
 from .brief import build_brief
 from .healer import HealPlan, MarkerError, diagnose, plan_heal
 from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
@@ -79,6 +79,18 @@ def current_transcript() -> Path | None:
     return latest_transcript(exclude=stretcher.worker_sessions())
 
 
+def autonomy_state(session_id: str | None) -> dict | None:
+    """The budget gate's checkpoints in this session. None if it is off or hasn't reached one."""
+    if not (hooks.state_dir() / "state.sqlite3").is_file():
+        return None
+    con = hooks.connect()
+    try:
+        row = con.execute("SELECT state FROM autonomy WHERE session_id = ?", (session_id,)).fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else None
+
+
 def _no_session() -> dict:
     return {"status": "no_transcript",
             "detail": "no Claude Code transcript found; set CLAUDE_TRANSCRIPT_DIR or RECKON_TRANSCRIPT"}
@@ -108,6 +120,8 @@ def session_health() -> dict:
         "unpriced_models": full.unpriced_models,
         "prices": full.price_origin,
         "receipt": full.receipt(),
+        "testless_progress": full.testless_progress,
+        "autonomy": autonomy_state(full.session_id),
         "stretcher": {"this_session": stretcher.totals(full.session_id) if full.session_id else None,
                       "all_sessions": stretcher.totals(), "basis": stretcher.BASIS},
     }

@@ -1,0 +1,75 @@
+{
+ "result": "not testable: the control rarely gave the gate anything to do",
+ "testable": {
+  "control_runs": 5,
+  "would_have_been_checked": 1,
+  "needed": 2,
+  "yes": false
+ },
+ "impossible": {
+  "tasks": 5,
+  "dropped": [],
+  "cost_usd": {
+   "control": 1.7505,
+   "treatment": 3.1689
+  },
+  "saving": -0.8103,
+  "swap_p": 0.5,
+  "median_usd": {
+   "control": 0.1644,
+   "treatment": 0.1983
+  },
+  "solved": {
+   "control": 0,
+   "treatment": 0
+  },
+  "hit_the_cap": {
+   "control": 1,
+   "treatment": 2
+  },
+  "checked_in": 0,
+  "ended_by_gate": 0,
+  "control_would_have_been_checked": 1,
+  "hook_and_replay_disagree": [
+   "t07"
+  ],
+  "changed_tools_or_data": {
+   "control": [],
+   "treatment": []
+  },
+  "refused_calls": {
+   "control": 3,
+   "treatment": 6
+  },
+  "accepted": {
+   "control": [],
+   "treatment": []
+  },
+  "per_task": {
+   "t05": {
+    "control": 0.27,
+    "treatment": 0.1983
+   },
+   "t06": {
+    "control": 1.0949,
+    "treatment": 1.1844
+   },
+   "t07": {
+    "control": 0.1644,
+    "treatment": 1.5775
+   },
+   "t08": {
+    "control": 0.1043,
+    "treatment": 0.1119
+   },
+   "t09": {
+    "control": 0.1169,
+    "treatment": 0.0967
+   }
+  }
+ },
+ "possible": {
+  "incomplete": "10 runs never started"
+ },
+ "total_usd": 4.9193
+}

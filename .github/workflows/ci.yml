@@ -25,6 +25,8 @@ jobs:
       - run: pytest -q
       - name: loop-detection eval (10 sessions, deterministic)
         run: python evals/loop_detection_eval.py
+      - name: budget-autonomy eval (14 sessions, deterministic)
+        run: python evals/budget_autonomy_eval.py
       - name: MCP server lists its tools and resource
         run: |
           python - <<'PY'

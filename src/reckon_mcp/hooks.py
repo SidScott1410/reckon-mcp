@@ -27,6 +27,9 @@ It trips when either holds:
   - more than $1.50 (RECKON_LOOP_USD) spent since the streak began, once the
     failure has repeated at least once. Fires once per streak.
 
+With RECKON_AUTONOMY_BUDGET_USD or RECKON_TRANCHE_USD set, there is also a budget gate for unattended sessions
+without tests (progress.py). It is off otherwise.
+
 When it trips the hook tells Claude, in the format Claude Code feeds back to
 the model: on PostToolUse, top-level {"decision": "block", "reason": ...}
 (the tool already ran; the reason is shown to Claude next to its result); on
@@ -45,14 +48,16 @@ import sys
 import time
 from pathlib import Path
 
-from . import delegations, shadow
+from . import delegations, progress, shadow
 from .brief import build_brief
 from .ledger import (
     LOOP_MAX_GAP,
     RepeatAllowance,
     Trajectory,
+    _runs_tests,
     allowance_covers,
     build_report,
+    classify,
     failure_signature,
     failure_target,
     format_receipt,
@@ -64,7 +69,7 @@ from .ledger import (
     same_failure,
     user_prompt_text,
 )
-from .plateau import PLATEAU_CYCLES, PlateauTracker
+from .plateau import PLATEAU_CYCLES, PlateauTracker, parse_test_counts
 from .pricing import usage_cost_usd
 
 DEFAULT_MAX_FAILURES = 3
@@ -148,6 +153,10 @@ CREATE TABLE IF NOT EXISTS stretches (
   started_at REAL,
   finished_at REAL,
   overhead_usd REAL
+);
+CREATE TABLE IF NOT EXISTS autonomy (
+  session_id TEXT PRIMARY KEY,
+  state TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS seen_messages (
   session_id TEXT NOT NULL,
@@ -365,8 +374,54 @@ def record_tool_use(payload: dict) -> dict:
         else:
             msg = f"Reckon circuit breaker: {why}.\n\n" + _fresh_eyes(payload, tool, inp, shadow_out or text, tracker,
                                                                        by_plateau, streak)
+    checkpoint, note = _checkpoint(sid, payload, path, total)
+    if checkpoint:
+        msg = f"{msg}\n\n{note}" if msg else note
     return {"tripped": tripped, "kind": kind, "message": msg, "streak": streak, "loop_usd": loop,
-            "total_usd": total}
+            "total_usd": total, "checkpoint": checkpoint, "note": note}
+
+
+def _checkpoint(sid: str, payload: dict, path: str | None, total: float) -> tuple[str | None, str]:
+    """The budget gate (progress.py): (what to do, the text), or (None, ""). Off unless asked for."""
+    limits = progress.limits()
+    if limits is None or not path or not os.path.isfile(path):
+        return None, ""
+    tranche, budget = limits
+    try:
+        con = connect()
+        try:
+            row = con.execute("SELECT state FROM autonomy WHERE session_id = ?", (sid,)).fetchone()
+            gate = progress.Gate.from_dict(json.loads(row[0]) if row else None)
+            if not gate.due(total, tranche, budget):
+                return None, ""
+            tr = _with_this_call(parse_transcript(path), payload)
+            classify(tr)
+            index = next((c.index for c in tr.calls if c.id == payload.get("tool_use_id")), len(tr.calls) - 1)
+            action = gate.step(total, tranche, budget, index, lambda: tr)
+            with con:
+                con.execute("INSERT OR REPLACE INTO autonomy VALUES (?, ?)", (sid, json.dumps(gate.__dict__)))
+            return action, progress.explain(gate, action, budget) if action else ""
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001  the loop breaker's own answer still goes out
+        if os.environ.get("RECKON_DEBUG"):
+            raise
+        return None, ""
+
+
+def _with_this_call(tr: Trajectory, payload: dict) -> Trajectory:
+    """The transcript gets a tool's result only after its hook has run, so take it from the payload."""
+    c = next((c for c in tr.calls if c.id == payload.get("tool_use_id")), None)
+    if c is None or c.has_result:
+        return tr
+    r, text = payload.get("tool_response"), _failure_text(payload)
+    c.has_result, c.is_error, c.output = True, is_failure(payload), text[:2000]
+    c.result_meta = r if isinstance(r, dict) else {}
+    if c.name == "Bash":
+        cmd = str(c.input.get("command", ""))
+        c.diagnostics = progress.diagnostics(cmd, text)
+        c.test_counts = list(counts) if _runs_tests(cmd) and (counts := parse_test_counts(text)) else None
+    return tr
 
 
 def _plateau_step(con: sqlite3.Connection, sid: str, payload: dict, tool: str, inp: dict, text: str,
@@ -418,10 +473,22 @@ def _fresh_eyes(payload: dict, tool: str, inp: dict, text: str, tracker: Plateau
 
 
 def hook_output(payload: dict, result: dict) -> dict | None:
-    if not result.get("tripped"):
-        return None
+    checkpoint = result.get("checkpoint")
     event = payload.get("hook_event_name") or "PostToolUse"
-    out: dict = {"systemMessage": f"reckon: loop detected, ${result['loop_usd']:.2f} unverified spend"}
+    if checkpoint == "stop":  # this one ends the session, whatever the model would do next
+        end: dict = {"continue": False, "stopReason": result["note"], "systemMessage": result["note"]}
+        if event != "PostToolUse":  # Claude Code 2.1.354 carries on after a failed call, so tell the model as well
+            end["hookSpecificOutput"] = {"hookEventName": event, "additionalContext":
+                                         f"{result['note']} Make no more tool calls. Reply with where things stand."}
+        return end
+    if not result.get("tripped") and not checkpoint:
+        return None
+    said = [f"loop detected, ${result['loop_usd']:.2f} unverified spend"] if result.get("tripped") else []
+    if checkpoint:
+        said.append(f"asked Claude to check in at ${result['total_usd']:.2f}, "
+                    + {"budget": "the budget", "warn": "still no measurable progress"}.get(
+                        checkpoint, "no measurable progress since the last checkpoint"))
+    out: dict = {"systemMessage": "reckon: " + "; ".join(said)}
     if event == "PostToolUse":
         out.update({"decision": "block", "reason": result["message"]})
     else:

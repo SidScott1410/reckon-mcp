@@ -24,6 +24,12 @@ And one opt-in check at the end of a turn, in the `Stop` hook (`RECKON_RED_STOP=
 
 - **Stopping on a red suite.** If the agent's own test command still fails when it tries to stop, the hook holds the stop once, with every failing case side by side, and tells it not to edit the tests or hard-code values. If it was only asked to look, or is sure it can't be done, it says so and stops. It's off by default because a pre-registered A/B found no effect (below), and Claude Code shows any Stop block to the user as "stop hook problem".
 
+And one opt-in budget for a session nobody is watching (`RECKON_AUTONOMY_BUDGET_USD=4`), for work that has no tests:
+
+- **Is the money still buying anything?** At every checkpoint (a quarter of the budget, or `RECKON_TRANCHE_USD`), the hook scores what the last stretch left behind: new lines still in place, new files and functions, fewer `ruff`/`mypy`/`tsc` findings. Undone edits, repeated reads, repeated commands and a check that keeps failing the same way count against it. Scripts it writes only to try something, which nothing in the project uses, count for nothing after the first. If a stretch bought nothing, Claude is asked to change course or wrap up. If the next one buys nothing either, Claude gets a stronger warning. The hook ends the session only if both stretches left nothing behind and over half of their cost was churn: repeats, reversals, throwaway scripts. Looking at new things never ends a session; only the full budget does. At the full budget, Claude gets three more calls to wrap up.
+
+It counts lines and doesn't judge them: an agent that keeps adding new code nobody asked for scores well, and only the budget stops that. When the session runs tests, the score is off and only the budget applies. Subagents' spending isn't counted. After a *failed* tool call, Claude Code 2.1.354 ignores the hook's order to stop, so the session ends at the next call that succeeds. It passes [fourteen scripted sessions](evals/budget_autonomy_eval.py), written by the rule's author. Its [first live test](evals/results/budget_autonomy_2026-12-22/README.md) couldn't show whether it helps: Opus mostly gave up on impossible tasks by itself. In the two gated runs that did waste money, the gate said nothing. The scoring has since been changed to catch those two, and hasn't been tested live again.
+
 Shadow runs and the held stop run the user's tests from inside a hook, so they are fenced in:
 - they only re-run a command the agent itself ran this session, exactly, parsed with `shlex` and run without a shell (anything needing one, such as `$(...)`, is never re-run)
 - a hard timeout (`RECKON_SHADOW_TIMEOUT`, default 6 s), after which shadow runs stop for the session
@@ -130,7 +136,7 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. Next: less re-checking after a pass, and checks that don't fail on tests that were already broken, which caused 2 of the 3 hand-backs.
 2. **Next: a better estimate of Opus alone.** Receipts now count what Opus spends on handing over and reviewing. What's left is the guess at what Opus alone would have cost, which was 53% too high on 3 new tasks and is the main reason single receipts are off.
 3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
-4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent.
+4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent. A first, opt-in version is built (`RECKON_AUTONOMY_BUDGET_USD`, above), but its [first live test](evals/results/budget_autonomy_2026-12-22/README.md) was "not testable", and showed the gate missing the waste there was.
 
 Items 2 to 4 are research, so the answers may surprise us. They'll be published either way. If you've watched an agent burn an hour on nothing, [open an issue](https://github.com/SidScott1410/reckon-mcp/issues) and tell us what it was doing; please don't paste private transcripts.
 
@@ -435,7 +441,11 @@ pytest
 python evals/loop_detection_eval.py
 ```
 
-The eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the 202 tests, this 10-scenario eval and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
+```bash
+python evals/budget_autonomy_eval.py
+```
+
+The first eval has no network access and is deterministic. It runs ten synthetic sessions written in the real transcript schema. Five are the original patterns: two clean, and three that thrash (failing-Bash retries, re-reads of the same slice, edit then rollback). Three reproduce what live dogfooding found: failures hidden by `| tail`, three runs the user asked for (must not count as waste), and an agent carrying on past those three (must still be caught). Two cover v0.2's plateau rule: a two-file patching plateau whose every run fails differently (caught at the third flat cycle) and the same shape with a climbing pass count (must stay silent). CI runs the tests, both scripted evals (10 and 14 sessions) and an MCP smoke test on every push, on Python 3.11 to 3.13. For each session it asserts which calls are waste, the exact call where the breaker fires, and the dollars saved. It exits non-zero on any failure. Every synthetic turn costs the same $0.07004, so every dollar figure is a call count times that cost:
 
 ```
 session                 calls    total    waste   eff  trip  hook    saved

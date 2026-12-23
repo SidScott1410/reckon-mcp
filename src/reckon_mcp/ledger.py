@@ -110,6 +110,7 @@ class ToolCall(BaseModel):
     error_sig: str = ""  # failures only: the line that identifies the failure (see error_signature)
     refused: bool = False  # the harness refused it before it ran (permission, approval): not an attempt
     test_counts: list[int] | None = None  # Bash test runs: [passed, total], when the summary could be read
+    diagnostics: int | None = None  # Bash linter or type-checker runs: how many findings
     test_seconds: float | None = None  # how long the runner says the tests took
     delegation: dict | None = None  # stretch_delegate only: the worker's id, status, costs and the files it changed
     tail: str = ""  # failures and test runs: the end of the output (`output` keeps the start)
@@ -197,6 +198,7 @@ class LedgerReport(BaseModel):
     skipped_lines: int = 0
     claude_code_reported_cost_usd: float | None = None
     cwd: str | None = None  # the session's working directory
+    testless_progress: dict | None = None  # see progress.py; None if the session ran tests
 
     def receipt(self) -> str:
         return format_receipt(self.total_spend_usd, self.useful_spend_usd, self.wasted_spend_usd)
@@ -270,6 +272,8 @@ def _without_payload(tur: dict) -> dict:
 
 
 def parse_records(records: Iterable[dict], path: str | None = None) -> Trajectory:
+    from .progress import diagnostics
+
     traj = Trajectory(path=path)
     turns: dict[str, Turn] = {}
     calls: dict[str, ToolCall] = {}
@@ -324,6 +328,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                     counts = parse_test_counts(text) if _is_test(str(c.input.get("command", ""))) else None
                     c.test_counts = list(counts) if counts else None
                     c.test_seconds = parse_test_seconds(text) if counts else None
+                    c.diagnostics = diagnostics(str(c.input.get("command", "")), text)
                 if (c.is_error or c.test_counts) and len(text) > 2000:
                     c.tail = text[-2500:]
                 if c.is_error:
@@ -816,7 +821,10 @@ def _rollback_of(c: ToolCall, calls: list[ToolCall]) -> int | None:
 
 
 def build_report(traj: Trajectory, window_minutes: int | None = None) -> LedgerReport:
+    from .progress import session_progress
+
     loops = classify(traj)
+    progress = session_progress(traj)  # of the whole session, whatever the window
     calls, turns = traj.calls, traj.turns
     stamps = [t.timestamp for t in turns if t.timestamp] + [c.timestamp for c in calls if c.timestamp]
     end = max(stamps) if stamps else None
@@ -853,7 +861,7 @@ def build_report(traj: Trajectory, window_minutes: int | None = None) -> LedgerR
         first_trip_index=loops[0].trip_index if loops else None,
         loops=loops, calls=calls, skipped_lines=traj.skipped_lines,
         claude_code_reported_cost_usd=traj.claude_code_reported_cost_usd,
-        cwd=traj.cwd,
+        cwd=traj.cwd, testless_progress=progress,
     )
 
 

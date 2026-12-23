@@ -14,4 +14,6 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.delenv("RECKON_TRANSCRIPT", raising=False)
     monkeypatch.delenv("RECKON_MAX_FAILURES", raising=False)
     monkeypatch.delenv("RECKON_LOOP_USD", raising=False)
+    monkeypatch.delenv("RECKON_AUTONOMY_BUDGET_USD", raising=False)
+    monkeypatch.delenv("RECKON_TRANCHE_USD", raising=False)
     return tmp_path

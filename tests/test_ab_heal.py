@@ -255,7 +255,7 @@ subprocess.run(["sleep", "300"])
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
-@pytest.mark.parametrize("name", ["ab_heal", "ab_plateau_live"])
+@pytest.mark.parametrize("name", ["ab_heal", "ab_plateau_live", "ab_budget_autonomy"])
 def test_a_stop_signal_leaves_no_agent_running_and_keeps_the_spend(tmp_path, name, sig):
     exe = tmp_path / "claude"
     exe.write_text(CLAUDE.format(py=sys.executable))

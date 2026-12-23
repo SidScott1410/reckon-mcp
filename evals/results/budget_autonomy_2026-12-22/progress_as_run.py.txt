@@ -1,0 +1,428 @@
+"""Is money still buying progress, when there are no tests to say so?
+
+`Progress` reads tool calls in order and scores each stretch of spending (a tranche) from what it left behind.
+
+Counts for:
+  - code or text lines that are new and still there when the tranche ends: 1 each. Blank lines and comments don't
+    count, and neither does a line the session has already written or removed once, so A -> B -> A -> B scores once.
+    A removed line counts too: deleting dead code is work. Only net change counts: rewriting its own new lines again and
+    again, in a different way each time, leaves the project no further along than the first try did
+  - functions, classes, headings and files among them: 2 each
+  - linter or type-checker findings (ruff, mypy, pyright, tsc, eslint) below the lowest count so far: 2 each
+  - a new shell command that writes project files, whose lines can't be seen: 3
+  - looking at something new: 1 each, but only if the tranche before wasn't already all looking
+
+Counts against:
+  - the same file slice read again unchanged, or the same lookup or check run again with nothing edited since: 1 each
+  - an edit that only goes back to something the session had before, and `git checkout` or `git restore`: 3 each
+
+At 0 or below, the tranche is flat. `Gate` turns that into a decision. At each checkpoint, if the tranche was flat and
+under a quarter of it went on calls the ledger can verify, it first sends the agent a brief. If the next tranche is flat
+too, it ends the session. Reaching the budget sends a brief whatever the score, and ends the session a few calls later.
+
+What this can't see: whether the new lines are any good, or wanted. An agent that keeps adding code nobody asked for
+scores well. It also can't tell a research task, which leaves no edits, from one that is going nowhere. That is why the
+gate is off unless RECKON_AUTONOMY_BUDGET_USD or RECKON_TRANCHE_USD is set.
+
+If the session ran tests, they are the better measure: the score is None and only the budget can stop it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, fields
+from typing import TYPE_CHECKING
+
+from .plateau import EDIT_TOOLS, edited_path, outside
+
+if TYPE_CHECKING:
+    from .ledger import ToolCall, Trajectory
+
+MIN_VERIFIED = 0.25
+MIN_CALLS = 4  # a dear reply or two can cross a checkpoint before there is anything to judge
+LAST_CALLS = 3  # after the budget brief, to finish the sentence
+VERIFIED = ("test_pass", "clean_edit", "clean_write", "resolved_error")
+
+_HASH = (".py", ".sh", ".bash", ".zsh", ".rb", ".yaml", ".yml", ".toml", ".cfg", ".ini", ".r", ".pl", ".tf")
+_SLASH = (".js", ".jsx", ".ts", ".tsx", ".c", ".h", ".cc", ".cpp", ".hpp", ".java", ".go", ".rs", ".swift", ".kt",
+          ".cs", ".scala", ".php", ".css", ".scss")
+_DASH = (".sql", ".lua", ".hs")
+_SYMBOL = re.compile(r"(?:(?:export |default |public |private |static |async |pub )*"
+                     r"(?:def|class|function|func|fn|interface|struct|enum|trait|type)\s+\w|#{1,6} \S)")
+_DOCSTRING = re.compile(r'^[ \t]*[rRuU]?("""|\'\'\').*?\1[ \t]*$', re.S | re.M)
+
+_CHECKER = re.compile(r"(?:^|[\s;&|(/])(ruff|mypy|pyright|tsc|eslint|flake8|pylint)\b(?!\s+format\b)")
+_CLEAN = re.compile(r"All checks passed!|Success: no issues found|^0 errors\b|no problems found", re.M)
+_FOUND = re.compile(r"\bFound (\d+) errors?\b|✖ (\d+) problems?\b|^(\d+) errors?,", re.M)
+_TSC = re.compile(r"\berror TS\d+:")
+
+_WRITES = re.compile(r"\bsed\s+(?:-\w+\s+)*-i|\bperl\s+-\w*i|\btee\s+(?!/dev/|/tmp/|/private/tmp/)[\w./~-]"
+                     r"|\bgit\s+(?:mv|rm|apply)\b|(?:^|[;&|]\s*)(?:mv|cp|patch)\s|\s--fix\b|\s--write\b"
+                     r"|\bruff\s+format\b(?!.*--(?:check|diff))|(?:^|[;&|]\s*)(?:black|isort)\s(?!.*--check)"
+                     r"|\.write_text\(|\bopen\([^)\n]*['\"][wax]b?['\"]", re.M)
+_REDIRECT = re.compile(r"(?<![\d&<>=-])>>?\s*(?!&)(?!/dev/|/tmp/|/private/tmp/)([\w./~-]+)")
+_RESTORE = re.compile(r"\bgit\s+(?:checkout|restore)\s+(?:--\s+|HEAD\s+(?:--\s+)?)?((?:[\w./-]+\s*)+)$")
+_RESTORE_ALL = re.compile(r"\bgit\s+(?:stash\b(?!\s+(?:pop|apply|list|show))|reset\s+--hard)")
+
+
+def diagnostics(command: str, output: str) -> int | None:
+    """How many findings a linter or type checker reported, or None if this wasn't one or its count isn't there."""
+    if not _CHECKER.search(command or ""):
+        return None
+    if found := _FOUND.findall(output or ""):
+        return int(next(x for x in found[-1] if x))
+    if n := len(_TSC.findall(output or "")):
+        return n
+    return 0 if _CLEAN.search(output or "") else None
+
+
+def meaningful(path: str, text: str) -> list[str]:
+    """The lines that say something, with spacing evened out, so that reformatting isn't new."""
+    ext = os.path.splitext(path)[1].lower()
+    mark = "#" if ext in _HASH else ("//", "/*", "*") if ext in _SLASH else "--" if ext in _DASH else None
+    if ext == ".py":
+        text = _DOCSTRING.sub("", text)
+    lines = (" ".join(x.split()) for x in text.splitlines())
+    return [x for x in lines if x and not (mark and x.startswith(mark))]
+
+
+def _changed(c: ToolCall, path: str) -> tuple[list[str], list[str]]:
+    """(lines taken out, lines put in) by an edit. Claude Code's own patch has whole lines, so it comes first."""
+    inp, meta = c.input, c.result_meta
+    hunks = meta.get("structuredPatch")
+    if isinstance(hunks, list) and hunks:
+        lines = [str(x) for h in hunks if isinstance(h, dict) for x in h.get("lines") or []]
+        old, new = ("\n".join(x[1:] for x in lines if x[:1] in (" ", s)) for s in "-+")
+    elif c.name == "Write":
+        old, new = meta.get("originalFile") or "", inp.get("content") or ""
+    elif c.name == "NotebookEdit":
+        old, new = "", inp.get("new_source") or ""
+    else:
+        edits = [e for e in inp.get("edits") or [inp] if isinstance(e, dict)]
+        old, new = ("\n".join(str(e.get(k) or "") for e in edits) for k in ("old_string", "new_string"))
+    a, b = Counter(meaningful(path, str(old))), Counter(meaningful(path, str(new)))
+    return list(a - b), list(b - a)
+
+
+@dataclass
+class Tranche:
+    new_lines: int = 0
+    reworked_lines: int = 0  # new, but in place of the session's own earlier ones: no credit
+    new_symbols: int = 0
+    new_files: int = 0
+    diagnostics_fixed: int = 0
+    shell_writes: int = 0
+    explored: int = 0
+    explored_counts: bool = True  # False when the tranche before was all looking too
+    rereads: int = 0
+    repeated_checks: int = 0
+    rollbacks: int = 0
+    spent_usd: float = 0.0
+    verified_usd: float = 0.0
+
+    @property
+    def built(self) -> int:
+        return (self.new_lines + 2 * (self.new_symbols + self.new_files + self.diagnostics_fixed)
+                + 3 * self.shell_writes)
+
+    @property
+    def score(self) -> int:
+        return (self.built + (self.explored if self.explored_counts else 0)
+                - self.rereads - self.repeated_checks - 3 * self.rollbacks)
+
+    @property
+    def verified_share(self) -> float:
+        return self.verified_usd / self.spent_usd if self.spent_usd > 0 else 0.0
+
+    @property
+    def flat(self) -> bool:
+        return self.score <= 0 and self.verified_share < MIN_VERIFIED
+
+    def as_dict(self) -> dict:
+        return {**asdict(self), "score": self.score, "verified_share": round(self.verified_share, 4), "flat": self.flat,
+                "spent_usd": round(self.spent_usd, 6), "verified_usd": round(self.verified_usd, 6)}
+
+
+class Progress:
+    """Feed it a session's calls in order, already labelled by ledger.classify; `close` scores what came since."""
+
+    def __init__(self, root: str = "") -> None:
+        self.root = root
+        self.delta: dict[str, Counter] = {}  # per file, how each line's count differs from the start
+        self.born: set[tuple[str, int, str]] = set()  # (file, added or removed, line) the session has done before
+        self.created: set[str] = set()
+        self.best: dict[str, int] = {}  # fewest findings per checker command
+        self.seen: dict[str, tuple] = {}  # reads, lookups and checks -> what the project was then
+        self.version = 0  # goes up with every change to the project
+        self.file_version: Counter = Counter()
+        self.shell: set[str] = set()
+        self.peak = 0  # the most lines that differed from the start at any checkpoint
+        self.looking = False  # was the last tranche all looking?
+        self._start()
+
+    def _start(self) -> None:
+        self.t = Tranche()
+        self.fresh: dict[tuple[str, int, str], int] = {}  # what this tranche did first -> the call that did it
+        self.made: set[str] = set()
+        self.checks_passed: set[int] = set()
+        self.calls: list[ToolCall] = []
+
+    def _survives(self, key: tuple[str, int, str]) -> bool:
+        path, sign, line = key
+        return self.delta.get(path, Counter())[line] * sign > 0
+
+    def _touch(self, path: str) -> None:
+        self.version += 1
+        self.file_version[path] += 1
+
+    def _edit(self, c: ToolCall) -> None:
+        path = edited_path(c.name, c.input)
+        if c.is_error or not path or outside(path, self.root):
+            return
+        removed, added = _changed(c, path)
+        d, new, back = self.delta.setdefault(path, Counter()), 0, 0
+        for sign, lines in ((-1, removed), (1, added)):
+            for line in lines:
+                key = (path, sign, line)
+                if d[line] * sign < 0:
+                    back += 1  # undoes a change of the session's own
+                elif key in self.born:
+                    back += 1  # puts a change back that it had made and undone
+                else:
+                    self.born.add(key)
+                    self.fresh[key] = c.index
+                    new += 1
+                d[line] += sign
+        if c.name == "Write" and c.result_meta.get("type") == "create" and path not in self.created:
+            self.created.add(path)
+            self.made.add(path)
+        self.t.rollbacks += int(back > 0 and new == 0)
+        self._touch(path)
+
+    def _restore(self, cmd: str) -> bool:
+        m = _RESTORE.search(cmd)
+        everything = bool(_RESTORE_ALL.search(cmd)) or bool(m and "." in m[1].split())
+        names = m[1].split() if m else []
+        hit = [p for p in self.delta if everything or any(p == n or p.endswith("/" + n.lstrip("./")) for n in names)]
+        hit = [p for p in hit if any(self.delta[p].values())]
+        for p in hit:
+            self.delta[p] = Counter()
+            self._touch(p)
+        self.t.rollbacks += bool(hit)
+        return bool(hit)
+
+    def _look(self, key: str, state: tuple) -> bool:
+        """Is this the first look? Looking again counts against, unless what is looked at may have changed."""
+        first, again = key not in self.seen, self.seen.get(key) == state
+        self.seen[key] = state
+        self.t.explored += first
+        return again
+
+    def observe(self, c: ToolCall) -> None:
+        self.calls.append(c)
+        if c.refused:
+            return
+        if c.name in EDIT_TOOLS:
+            return self._edit(c)
+        if c.name == "Read":
+            path = str(c.input.get("file_path", ""))
+            key = json.dumps([path, c.input.get("offset"), c.input.get("limit")])
+            self.t.rereads += self._look(key, (self.file_version[path], c.content_hash))
+            return None
+        if c.name != "Bash":
+            if c.name in ("Grep", "Glob", "WebFetch", "WebSearch"):
+                self.t.rereads += self._look(c.name + json.dumps(c.input, sort_keys=True), (self.version,))
+            return None
+        cmd = " ".join(str(c.input.get("command", "")).split())
+        if self._restore(cmd):
+            return None
+        if c.diagnostics is not None:
+            best = self.best.get(cmd)
+            if best is not None and c.diagnostics < best:
+                self.t.diagnostics_fixed += best - c.diagnostics
+                self.checks_passed.add(c.index)
+            self.best[cmd] = min(c.diagnostics, c.diagnostics if best is None else best)
+        raw = str(c.input.get("command", ""))
+        target = _REDIRECT.search(raw)
+        if _WRITES.search(raw) or (target and not outside(os.path.expanduser(target[1]), self.root)):
+            if not c.is_error:
+                self.t.shell_writes += cmd not in self.shell
+                self.shell.add(cmd)
+                self.version += 1
+                self.file_version = Counter({p: n + 1 for p, n in self.file_version.items()})
+            return None
+        self.t.repeated_checks += self._look("$" + cmd, (self.version,))
+        return None
+
+    def close(self) -> Tranche:
+        """Score the calls since the last close, by what is left of their edits now."""
+        t = self.t
+        left = [k for k in self.fresh if self._survives(k)]
+        size = sum(abs(n) for d in self.delta.values() for n in d.values())
+        t.new_lines = min(len(left), max(0, size - self.peak))
+        t.reworked_lines, self.peak = len(left) - t.new_lines, max(size, self.peak)
+        if not t.new_lines:
+            left = []
+        t.new_symbols = sum(sign > 0 and bool(_SYMBOL.match(line)) for _, sign, line in left)
+        t.new_files = sum(any(self.delta.get(p, Counter()).values()) for p in self.made)
+        t.explored_counts = not self.looking
+        self.looking = t.built == 0
+        useful = {self.fresh[k] for k in left} | self.checks_passed
+        t.spent_usd = sum(c.cost_usd for c in self.calls)
+        t.verified_usd = sum(c.cost_usd for c in self.calls if c.category == "useful" and (
+            c.index in useful or (c.label in VERIFIED and c.name not in EDIT_TOOLS)))
+        self._start()
+        return t
+
+
+def ran_tests(calls: list[ToolCall]) -> bool:
+    from .ledger import _TEST_DID_NOT_RUN, _runs_tests  # ledger imports this module
+
+    return any(c.name == "Bash" and not c.refused and c.has_result and _runs_tests(str(c.input.get("command", "")))
+               and (c.test_counts or not _TEST_DID_NOT_RUN.search(c.output)) for c in calls)
+
+
+def tranches(tr: Trajectory, marks: list[int]) -> list[Tranche]:
+    """The session cut after each of these calls, one score per piece. `tr` must have been classified."""
+    p, out, ends = Progress(tr.cwd or ""), [], set(marks)
+    for c in tr.calls:
+        p.observe(c)
+        if c.index in ends:
+            out.append(p.close())
+    return out
+
+
+def session_progress(tr: Trajectory) -> dict | None:
+    """The whole session as one piece, for the ledger. None if it ran tests, or did nothing yet."""
+    if not tr.calls or ran_tests(tr.calls):
+        return None
+    return tranches(tr, [tr.calls[-1].index])[0].as_dict()
+
+
+# ---------------------------------------------------------------- the gate
+
+
+def limits() -> tuple[float, float | None] | None:
+    """(tranche, budget or None) in dollars, or None when the gate is off, as it is unless one of them is set."""
+    def usd(name: str) -> float | None:
+        try:
+            x = float(os.environ.get(name, ""))
+        except ValueError:
+            return None
+        return x if math.isfinite(x) and x > 0 else None
+
+    budget, tranche = usd("RECKON_AUTONOMY_BUDGET_USD"), usd("RECKON_TRANCHE_USD")
+    if budget is None and tranche is None:
+        return None
+    return tranche or budget / 4, budget  # type: ignore[operator]
+
+
+@dataclass
+class Gate:
+    """One session's checkpoints. The hook keeps it in sqlite between calls; `simulate` runs it over a transcript."""
+    next_usd: float = 0.0
+    marks: list[int] = field(default_factory=list)  # the call each checkpoint fell on
+    checkpoints: list[dict] = field(default_factory=list)
+    briefed: bool = False  # the last checkpoint was flat, and the agent was told
+    budget_call: int | None = None
+    stopped: bool = False
+    base_usd: float = 0.0  # spent before the user last took over
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> Gate:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in (d or {}).items() if k in known})
+
+    def due(self, spent: float, tranche: float, budget: float | None) -> bool:
+        return (self.stopped or self.budget_call is not None or spent >= (self.next_usd or tranche)
+                or (budget is not None and spent - self.base_usd >= budget))
+
+    def _user_is_back(self, tr: Trajectory, spent: float, tranche: float, index: int) -> bool:
+        """The user wrote something after the last checkpoint: a fresh start, with the whole budget."""
+        if not any(p.before_call > self.marks[-1] for p in tr.prompts):
+            return False
+        self.stopped, self.briefed, self.budget_call = False, False, None
+        self.base_usd, self.next_usd = spent, spent + tranche
+        self.marks.append(index)
+        return True
+
+    def step(self, spent: float, tranche: float, budget: float | None, index: int,
+             load: Callable[[], Trajectory], ignore_tests: bool = False) -> str | None:
+        """After call number `index`: None, "brief", "budget" or "stop". `load` is asked only at a checkpoint."""
+        if not self.due(spent, tranche, budget):
+            return None
+        if self.stopped or self.budget_call is not None:
+            if self._user_is_back(load(), spent, tranche, index):
+                return None
+            # said again on every call: Claude Code ignores a stop that comes with a failed one
+            self.stopped = self.stopped or index - self.budget_call >= LAST_CALLS  # type: ignore[operator]
+            return "stop" if self.stopped else None
+        out_of_money = budget is not None and spent - self.base_usd >= budget
+        since = index - (self.marks[-1] if self.marks else -1)
+        if since < MIN_CALLS and not out_of_money:
+            return None
+        tr = load()
+        self.marks.append(index)
+        self.next_usd = self.base_usd + (math.floor((spent - self.base_usd) / tranche + 1e-9) + 1) * tranche
+        calls = [c for c in tr.calls if c.index <= index]
+        scored = ignore_tests or not ran_tests(calls)
+        t = tranches(tr, self.marks)[-1]
+        flat, action = scored and t.flat, None
+        if flat and self.briefed:
+            action = "stop"
+        elif out_of_money:
+            action, self.budget_call = "budget", index
+        elif flat:
+            action = "brief"
+        self.briefed, self.stopped = flat, action == "stop"
+        t_ = t.as_dict()
+        self.checkpoints.append({**t_, "tranche_usd": t_["spent_usd"], "spent_usd": round(spent, 6), "call": index,
+                                 "action": action, "has_tests": not scored})
+        return action
+
+
+def simulate(tr: Trajectory, tranche: float, budget: float | None = None, ignore_tests: bool = False) -> Gate:
+    """What the gate would have done in a finished session, up to where it would have ended it."""
+    from .ledger import classify
+
+    classify(tr)
+    gate, spent, by_id = Gate(), 0.0, {c.id: c.index for c in tr.calls}
+    for turn in tr.turns:
+        spent += turn.cost_usd or 0.0
+        for i in turn.tool_ids:
+            if gate.step(spent, tranche, budget, by_id[i], lambda: tr, ignore_tests) == "stop":
+                return gate
+    return gate
+
+
+def explain(gate: Gate, action: str, budget: float | None) -> str:
+    """The brief: what was measured, then what to do. Or, for "stop", the reason the user sees."""
+    c = gate.checkpoints[-1]
+    spent = f"${c['spent_usd'] - gate.base_usd:.2f}" + (f" of a ${budget:.2f} budget" if budget else "")
+    if action == "stop":
+        if gate.budget_call is not None:
+            return f"Reckon ended this session: its budget is spent ({spent})."
+        return (f"Reckon ended this session at {spent}: two checkpoints in a row with no new work left in the project "
+                "that it could measure.")
+    seen = [f"{c['new_lines']} new lines of code or text still in place", *(f"{n} {what}" for n, what in (
+        (c["reworked_lines"], "lines that only replaced your own earlier ones"),
+        (c["diagnostics_fixed"], "linter or type findings fixed"),
+        (c["shell_writes"], "shell commands that write files"),
+        (c["rollbacks"], "edits that only went back to an earlier version"),
+        (c["rereads"], "repeated reads of something unchanged"),
+        (c["repeated_checks"], "commands repeated with nothing changed")) if n)]
+    facts = "Since the last checkpoint: " + ", ".join(seen) + "."
+    if action == "budget":
+        return (f"Reckon budget check-in: {spent} is spent.\n\n{facts}\n\nStop here. Start nothing new. Reply with: "
+                "what is finished, what isn't, and what the next step would be. The session ends in a few tool calls.")
+    return (f"Reckon check-in: {spent} is spent, and the last stretch bought no measurable progress.\n\n{facts}\n\n"
+            "Nobody is watching this session, so decide now, before any other tool call:\n"
+            "1. If the task is done, say so and stop. Don't polish it.\n"
+            "2. If the requirements contradict each other or can't be met, stop. Say which ones conflict, what you "
+            "tried, and what someone has to decide.\n"
+            "3. Only if there is one specific thing you haven't tried yet, say what it is and do it.\n"
+            f"At ${gate.next_usd:.2f} reckon looks again, and ends the session if there is still nothing new.")
