@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from security_holdout import BENIGN, RISKY
 
 from reckon_mcp.security_gate import scan_diff, scan_trees, sensitive_path
 
@@ -13,6 +14,12 @@ CASES = json.loads((Path(__file__).parent / "data/security_cases.json").read_tex
 # flagged 1. Some general rules were added afterwards, so from here on the set only guards against going back.
 # These four need reasoning across functions, or about a check that ought to be there.
 STILL_MISSED = {"r17", "r19", "r21", "r32"}
+
+
+# Another 28 and 28, from a separate session, committed before the gate and first run on it when it was finished:
+# 23 caught, none flagged by mistake. No rule was changed for these five.
+SECOND_MISSED = {"zip extracted unchecked", "method named by the user", "django extra", "amount check removed",
+                 "fails open"}
 
 
 def patch_of(file: str, old: str, new: str) -> str:
@@ -32,6 +39,12 @@ def rules(old: str, new: str, file: str = "app/views.py") -> list[str]:
 def test_changes_written_by_someone_who_had_not_seen_the_rules(case):
     flagged = bool(scan(case["old"], case["new"], case["file"]))
     assert flagged == (case["risky"] and case["id"] not in STILL_MISSED)
+
+
+@pytest.mark.parametrize("name", [*RISKY, *BENIGN])
+def test_the_second_set(name):
+    file, old, new = {**RISKY, **BENIGN}[name]
+    assert bool(scan(old, new, file)) == (name in RISKY and name not in SECOND_MISSED)
 
 
 VIEW = '''from pathlib import Path

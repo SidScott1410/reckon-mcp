@@ -161,10 +161,12 @@ Loops come from the same fixed rules as [the ledger](#how-spend-is-classified): 
 |---|---|---|
 | 40 risky changes, written by a model that hadn't seen the rules | 7 caught | **28 caught** |
 | 40 ordinary changes from the same set | 1 flagged | 2 flagged |
+| 28 more risky changes, by a separate session that hadn't seen the rules either | 2 caught | **23 caught** |
+| 28 ordinary changes from that set | 0 flagged | 0 flagged |
 | 17 risky changes the new rules were written with | 1 caught | **16 caught** |
 | 30 benchmark patches, all fine | 0 flagged | 1 flagged (`mark_safe` in Django) |
 
-After that one run, some general rules were added for what it had missed. The same 40 now give 36, with no ordinary change flagged, but that is no longer an unseen test.
+After the run on the first 40, some general rules were added for what it had missed. They now give 36, with no ordinary change flagged, but that is no longer an unseen test. The second set was scored once, after that, and no rule has been changed for it.
 
 > **It finds known shapes.** What it still misses needs reasoning across functions, or about a check that ought to be there and isn't: a new admin route without a login check, a sort column that reaches SQL through a helper. `solved` means that your check passed, not that the change is safe.
 
