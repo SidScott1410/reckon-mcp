@@ -1,0 +1,25 @@
+{
+ "new": [
+  "django__django-11551",
+  "django__django-15732",
+  "sympy__sympy-14531",
+  "sympy__sympy-15976",
+  "sympy__sympy-21596"
+ ],
+ "flagged": [
+  "django__django-13195"
+ ],
+ "old": [
+  "sympy__sympy-13647",
+  "django__django-13925",
+  "sympy__sympy-13798",
+  "sympy__sympy-13031",
+  "django__django-12713",
+  "django__django-11333",
+  "sympy__sympy-19783",
+  "pytest-dev__pytest-8399",
+  "sympy__sympy-22080",
+  "django__django-16032"
+ ],
+ "keep_from": "2026-12-22_delegation_probe_tasks.json"
+}
