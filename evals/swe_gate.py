@@ -142,9 +142,10 @@ def build(task: dict, box: Path, mirrors: Path) -> str:
     box.parent.mkdir(parents=True, exist_ok=True)
     run([*GIT, "clone", "-q", "--shared", "--no-checkout", str(mirrors / f"{kind(task)}.git"), str(box)])
     run([*GIT, "checkout", "-q", task["base_commit"]], box)
-    run([*GIT, "apply", "-"], box, stdin=task["test_patch"])
+    if task["test_patch"]:  # the delegation probe has tasks without tests
+        run([*GIT, "apply", "-"], box, stdin=task["test_patch"])
     run([*GIT, "add", "-A"], box)
-    run([*GIT, "commit", "-qm", "task"], box)
+    run([*GIT, "commit", "-qm", "task", "--allow-empty"], box)
     run([*GIT, "remote", "remove", "origin"], box)  # no upstream history to read the fix from
     (box / ".reckon-dogfood").write_text("swe gate sandbox\n")
     (box / ".git/info/exclude").write_text(".reckon-dogfood\n.venv/\n")

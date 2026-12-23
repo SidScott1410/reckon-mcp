@@ -142,7 +142,8 @@ def below(root):
 
 
 @pytest.mark.parametrize("arms,sig,n_agents", [("arm_a_opus,arm_b_stretcher", signal.SIGINT, 2),
-                                               ("probe", signal.SIGTERM, 2)])
+                                               ("probe", signal.SIGTERM, 2),
+                                               ("delegation:d1/probe", signal.SIGINT, 2)])
 def test_stopping_the_ab_stops_every_agent_and_a_restart_counts_the_money(api, tmp_path, arms, sig, n_agents):
     slow = Step(("Bash", {"command": "python -m pytest -q test_slow.py", "timeout": 100_000}), output=20_000)
     delegate = Step(("mcp__reckon__stretch_delegate", {"task": "test_a.py::test_x fails. Fix MARKER-7731.",
@@ -151,12 +152,12 @@ def test_stopping_the_ab_stops_every_agent_and_a_restart_counts_the_money(api, t
     class Script(list):  # a probe's parent delegates; its worker, like the other arms, sits in a slow test
         def __getitem__(self, k):
             parent = "MARKER-7731" not in json.dumps(api.seen[-1]["messages"][0])
-            return delegate if arms == "probe" and parent else slow
+            return delegate if "probe" in arms and parent else slow
 
     api.steps = Script([None])
     cmd = [sys.executable, str(Path(__file__).with_name("ab_child.py")), str(tmp_path), arms]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    end, slow_tests = time.monotonic() + 40, 1 if arms == "probe" else 2
+    end, slow_tests = time.monotonic() + 40, 1 if "probe" in arms else 2
     while time.monotonic() < end:
         started = below(p.pid)
         if sum("pytest" in c and "test_slow" in c and "--session-id" not in c and "/bin/zsh" not in c
@@ -208,6 +209,79 @@ def test_the_small_ab_sandboxes_let_a_session_run_its_tests(api, tmp_path):
     assert len(got) == len(cmds)
     assert not [c for c, (_, text) in zip(cmds, got, strict=True) if refused_before_running(text) or "denied" in text]
     assert "6 failed" not in got[-1][1] and "3 failed, 3 passed" in got[-1][1]
+
+
+def test_the_delegation_probes_sandbox_lets_a_session_run_its_tests(api, tmp_path):
+    """The setup check of evals/registrations/2026-12-22_delegation_probe2.md, for both arms."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+    import delegation_probe as dp
+
+    box = tmp_path / "box"
+    (box / ".venv/bin").mkdir(parents=True)
+    (box / "tests").mkdir()
+    (box / "bin").mkdir()
+    for exe in ("python", "python3"):
+        (box / ".venv/bin" / exe).write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    (box / ".venv/bin/pytest").write_text(f'#!/bin/sh\nexec {sys.executable} -m pytest "$@"\n')
+    for f in ("tests/runtests.py", "bin/test"):
+        (box / f).write_text("#!/usr/bin/env python\nprint('ran')\n")
+    for f in (*(box / ".venv/bin").iterdir(), box / "tests/runtests.py", box / "bin/test"):
+        f.chmod(0o755)
+    (box / "test_a.py").write_text("def test_a():\n    assert True\n")
+    places = ["", ".venv/bin/", "./.venv/bin/", f"{box}/.venv/bin/"]
+    cmds = [p + c for p in places for c in (
+        "python -m pytest -q test_a.py", "python3 -m pytest -q test_a.py 2>&1 | tail -5", "pytest -q test_a.py",
+        "python tests/runtests.py admin_checks", "python bin/test sympy/printing")]
+    cmds += ["./tests/runtests.py admin_checks", "cd tests && ./runtests.py admin_checks 2>&1 | tail -3", "cd ..",
+             "bin/test sympy/printing", f"cd {box} && python -m pytest -q test_a.py",
+             "git diff && python -m pytest -q test_a.py", "git diff --stat; git status --short"]
+    api.steps = [*(("Bash", {"command": c}) for c in cmds), "Done."]
+    subprocess.run(["git", "init", "-q"], cwd=box, check=True)
+    r = dp.opus({"prompt": "hi"}, box, [], [])
+    got = api.results()
+    assert not r.stop and len(got) == len(cmds)
+    assert not [c for c, (_, text) in zip(cmds, got, strict=True) if refused_before_running(text) or "denied" in text]
+
+
+def test_the_delegation_probe_from_start_to_report(api, tmp_path):
+    """Opus alone, a delegation Opus rewrites, a task it keeps, and one it shouldn't have handed over."""
+    name = "mcp__reckon__stretch_delegate"
+    a_py = str((tmp_path / "box/ab-probe-d1/a.py").resolve())
+    suite = "Bash", {"command": "python -m pytest -q test_a.py"}
+
+    def steps(req):
+        first = json.dumps(req["messages"][0])
+        if req["model"] != MODEL["opus"]:  # the worker
+            return [("Bash", {"command": "touch fixed"}), ("Write", {"file_path": a_py, "content": "X = 1\n"}), "Set."]
+        if "OVERDELEGATE" in first:
+            return [(name, {"task": "Make it nicer"})]
+        if any(t["name"] == name for t in req["tools"]) and "Decide on a design" not in first:
+            return [(name, {"task": "test_a.py::test_x fails. Fix it in a.py.",
+                            "verify_command": "python -m pytest -q test_a.py"}), ("Read", {"file_path": a_py}),
+                    ("Write", {"file_path": a_py, "content": "X = 2\n"}), suite]
+        return ["Done."]
+
+    api.steps = steps
+    cmd = [sys.executable, str(Path(__file__).with_name("ab_child.py")), str(tmp_path), "delegation"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    assert p.returncode == 0, p.stdout + p.stderr
+    rows = {(r["instance_id"], r["arm"]): r for r in map(json.loads, (tmp_path / "out.jsonl").read_text().splitlines())
+            if r["kind"] == "run"}
+    alone, probe, k1, k2 = (rows[x] for x in (("d1", "arm_a_opus"), ("d1", "probe"), ("k1", "keep"), ("k2", "keep")))
+    assert not alone["green"] and alone["outcome"] == "opus_only" and alone["tests"]["test_commands"] == 0
+    assert probe["green"] and (probe["outcome"], probe["calls"]) == ("delegated", ["solved"])
+    assert probe["tools_before_first_call"] == 0 and probe["workers"][0]["model"] == MODEL["haiku"]
+    after = probe["after_solved"]
+    assert after["rewritten"] == ["a.py"] and after["test_commands"] >= 1 and after["opus_usd"] > 0
+    assert 0 < probe["worker_usd"] < probe["parent_usd"] < probe["cost_usd"]
+    assert probe["cost_usd"] == pytest.approx(probe["worker_usd"] + probe["parent_usd"], abs=1e-5)
+    assert (k1["outcome"], k1["calls"], k1["green"]) == ("not_delegated", [], None)
+    assert (k2["outcome"], k2["calls"]) == ("not_delegated", ["keep"])  # the server's router kept it; still a call
+    parents = [r for r in api.seen if any(t["name"] == name for t in r["tools"])]
+    others = [r for r in api.seen if r not in parents]
+    assert len(parents) >= 3 and all("A small or familiar fix is not an exception" in json.dumps(r) for r in parents)
+    assert not any("Delegation rule" in json.dumps(r) for r in others)
+    assert not any("Keep it yourself only when" in json.dumps(r) for r in api.seen)  # the skill's text
 
 
 INSTRUCTED = """from mcp.server import MCPServer

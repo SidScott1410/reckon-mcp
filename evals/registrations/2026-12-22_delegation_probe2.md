@@ -141,3 +141,20 @@ This machine's own Claude Code settings apply to every arm, as before.
 In `2026-12-22_delegation_probe2_lock.json`, added once the runner is built and rehearsed.
 
 ## Amendments
+
+**1. 2026-12-22, before any paid run and before the lock. Setup check and rehearsal; nothing changes.**
+
+*Setup check.* The real `claude` command ran 27 ways to run these tests against the permission list, in the setup both arms
+use: `python`, `python3`, `pytest`, `tests/runtests.py` and `bin/test`, each through `PATH`, `.venv/bin/`, `./.venv/bin/` and
+the sandbox's full path, and some joined with `cd` or `git diff`. None was refused. It is
+`test_the_delegation_probes_sandbox_lets_a_session_run_its_tests` in `tests/test_real_cli.py`.
+
+*Rehearsal.* All 38 runs went through the real sandboxes, Claude Code and server against a fake API, with scripted replies
+that apply the reference fixes. It took about a minute and cost nothing. No harness faults; all 32 graded runs were green.
+
+- The rule was in all 61 requests of the sessions with the server and in no other. The skill's text was in none.
+- What was planted was found: one rewrite made after `solved`, one full-suite command, one refused test command, one task Opus
+  did itself and one wrong call on a keep task. No other run was given any of these.
+- django-13195 came back as `needs_review` (`access_control`), as expected.
+
+The rehearsal shows that the measuring works. It says nothing about what Opus will do.
