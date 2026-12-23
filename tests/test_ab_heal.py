@@ -144,6 +144,13 @@ def test_the_rerun_applies_its_two_registered_outcomes():
     assert got(stopped=1) == (False, False, True) and got(stopped=2) == (True, False, False)
 
 
+def test_the_archived_rerun_gives_its_archived_report():
+    folder = ab.REPO / "evals/results/heal_ab_rerun_2026-12-22"
+    got = ab_heal_rerun.report(ab.read_rows(folder / "out.jsonl"))
+    assert got == json.loads((folder / "report.json").read_text())
+    assert (got["A_verified_completion"]["pass"], got["B_cost_per_solved_usd"]["pass"]) == (False, True)
+
+
 def test_cost_per_solved_without_a_solved_run_has_no_p():
     c = [{"green": False, "cost_usd": 1.0}] * 3
     assert small.cost_per_solved(c, [{"green": True, "cost_usd": 1.0}] * 3) == {

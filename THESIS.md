@@ -12,7 +12,7 @@ The measurements, and their limits, are under "What reckon-mcp tests" below. In 
 - **Few false alarms:** one alert in 8 real sessions, and one in 80 SWE-bench runs that all succeeded.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
 - **Typical runs are not shortened.**
-- **No live plateau yet.** In 108 live runs on four traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
+- **No live plateau yet.** In 118 live runs on five traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
 
 ## The problem
 

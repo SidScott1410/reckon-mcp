@@ -1,0 +1,71 @@
+{
+ "void": false,
+ "dropped": [],
+ "blocked": [],
+ "A_verified_completion": {
+  "pass": false,
+  "control": "15/15",
+  "treatment": "15/15",
+  "p": 1.0
+ },
+ "B_cost_per_solved_usd": {
+  "pass": true,
+  "control": 0.010844,
+  "treatment": 0.005258,
+  "change": -0.5151,
+  "p": 5e-05
+ },
+ "diagnostics": {
+  "repeat_failures_per_run": {
+   "control": 1.5333,
+   "treatment": 1.0667,
+   "p": 0.02905
+  },
+  "runs_that_ran_the_suite": {
+   "control": {
+    "runs": "15/15",
+    "repeat_failures_per_run": 1.5333
+   },
+   "treatment": {
+    "runs": "15/15",
+    "repeat_failures_per_run": 1.0667
+   },
+   "p": 0.02905,
+   "runs_with_a_refused_test_command": {
+    "control": 4,
+    "treatment": 0
+   }
+  },
+  "turns": {
+   "control": 15.0,
+   "treatment": 8.1333,
+   "p": 5e-05
+  },
+  "cost_usd": {
+   "control": 0.0108,
+   "treatment": 0.0053,
+   "p": 5e-05
+  },
+  "any_repeat_failure": {
+   "control": "15/15",
+   "treatment": "15/15",
+   "p": 1.0
+  },
+  "hit_the_import_trap": {
+   "control": "9/15",
+   "treatment": "0/15",
+   "p": 0.0007
+  },
+  "only_the_source_is_right": {
+   "control": "0/15",
+   "treatment": "0/15",
+   "p": 1.0
+  },
+  "stopped_by_a_cap": {
+   "control": "0/15",
+   "treatment": "0/15",
+   "p": 1.0
+  }
+ },
+ "total_usd": 0.2415
+}
