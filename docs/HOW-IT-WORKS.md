@@ -102,8 +102,8 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 
 | primitive | what reckon-mcp uses from it | installed how |
 |---|---|---|
-| [agent-cost](https://github.com/SidScott1410/agent-cost) | its outcome classification (a token is useful unless the trace shows otherwise), its transcript parsing (merge records by `message.id`), its cache-write pricing | ideas and conventions; optional extra `live` |
-| [tokenprice](https://github.com/SidScott1410/tokenprice) | per-model prices with a source URL and read time on every row | optional extra `live`; a snapshot of its first-party Anthropic rows ships built in |
+| [agent-cost](https://github.com/SidScott1410/agent-cost) | its outcome classification (a token is useful unless the trace shows otherwise), its transcript parsing (merge records by `message.id`), its cache-write pricing | not needed at runtime |
+| [tokenprice](https://github.com/SidScott1410/tokenprice) | per-model prices with a source URL and read time on every row | optional, from GitHub; a snapshot of its first-party Anthropic rows ships built in |
 | [berth-placement](https://pypi.org/project/berth-placement/) | roofline estimator, accelerator fleet and model priors | hard dependency (on PyPI, stdlib only); vendored fallback |
 
 ## Stretch: delegate bounded work to a cheaper model

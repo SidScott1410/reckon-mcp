@@ -6,6 +6,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import reckon_mcp
 from reckon_mcp import server
 from reckon_mcp.placement import ACCELERATORS, estimate_frontier, resolve_model
 from reckon_mcp.routing import recommend
@@ -122,3 +123,11 @@ def test_stdio_server_lists_resource_and_tools(tmp_path):
     assert res == {"reckon://session/current/health", "skill://rate-limit-stretcher/SKILL.md"}
     assert not call.is_error
     assert json.loads(health.contents[0].text)["status"] == "no_transcript"
+
+
+def test_help_and_version_return_instead_of_waiting_for_a_client(monkeypatch, capsys):
+    monkeypatch.setattr(server.mcp, "run", lambda: pytest.fail("it started the server"))
+    for flag, text in (("--help", "usage: reckon-mcp"), ("--version", f"reckon-mcp {reckon_mcp.__version__}")):
+        monkeypatch.setattr(sys, "argv", ["reckon-mcp", flag])
+        server.main()
+        assert text in capsys.readouterr().out

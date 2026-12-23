@@ -1,25 +1,25 @@
-<p align="center"><img src="assets/hero.svg" alt="reckon-mcp: economic proprioception for autonomous coding agents. Know the spend. Break the loop. Delegate the work. Remember the lesson." width="100%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/SidScott1410/reckon-mcp/main/assets/hero.svg" alt="reckon-mcp: economic proprioception for autonomous coding agents. Know the spend. Break the loop. Delegate the work. Remember the lesson." width="100%"></p>
 
 <p align="center">
 <a href="https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml"><img src="https://github.com/SidScott1410/reckon-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 <a href="https://github.com/SidScott1410/reckon-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/SidScott1410/reckon-mcp?color=257de0" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/python-3.11%20to%203.13-257de0" alt="Python 3.11 to 3.13">
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-257de0" alt="Apache 2.0"></a>
+<a href="https://github.com/SidScott1410/reckon-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-257de0" alt="Apache 2.0"></a>
 </p>
 
-<p align="center"><a href="#install">Install</a> · <a href="#the-evidence">Evidence</a> · <a href="#what-we-assumed-and-what-reality-proved">Discoveries</a> · <a href="#where-this-is-going">Roadmap</a> · <a href="THESIS.md">Thesis</a> · <a href="docs/HOW-IT-WORKS.md">How it works</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#the-evidence">Evidence</a> · <a href="#what-we-assumed-and-what-reality-proved">Discoveries</a> · <a href="#where-this-is-going">Roadmap</a> · <a href="https://github.com/SidScott1410/reckon-mcp/blob/main/THESIS.md">Thesis</a> · <a href="https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md">How it works</a></p>
 
 **Your coding agent has no idea when it's wasting your money. reckon-mcp gives it that sense.**
 
 It's the first open-source runtime to give autonomous coding agents closed-loop economic proprioception: cost accounting, loop breaking, repo memory and delegation to cheaper models, joined in one loop that acts while the agent is still working.
 
-![Benchmark card: 89.4% lower cost with bounded delegation, 14 of 15 bounded tasks delegated autonomously, 51.5% lower cost per solved task with reckon heal, over 50% less spread in session length with the circuit breaker](assets/v040-benchmark-card.svg)
+![Benchmark card: 89.4% lower cost with bounded delegation, 14 of 15 bounded tasks delegated autonomously, 51.5% lower cost per solved task with reckon heal, over 50% less spread in session length with the circuit breaker](https://raw.githubusercontent.com/SidScott1410/reckon-mcp/main/assets/v040-benchmark-card.svg)
 
 ## The thesis
 
 **An agent that can't sense its own spend can't bound it.** You notice the third time you retype the same failing command. An agent doesn't. Each retry is billed at the same rate as the call that fixes the bug, and nothing in its context tells the two apart.
 
-Humans have proprioception: a constant sense of where the body is and what it's doing. reckon-mcp builds the economic version for agents, a running account of what was spent and whether it bought anything, and feeds it back mid-session. The goal is an agent you can leave alone with a budget. [Read the full thesis](THESIS.md).
+Humans have proprioception: a constant sense of where the body is and what it's doing. reckon-mcp builds the economic version for agents, a running account of what was spent and whether it bought anything, and feeds it back mid-session. The goal is an agent you can leave alone with a budget. [Read the full thesis](https://github.com/SidScott1410/reckon-mcp/blob/main/THESIS.md).
 
 | The agent should know | reckon-mcp gives it |
 |---|---|
@@ -31,31 +31,31 @@ Humans have proprioception: a constant sense of where the body is and what it's 
 
 ## See it work
 
-![Replay: three failing runs trip the breaker, Claude gets a brief with both failing assertions, the audit names the loop, the fix lands and the tests pass](assets/demo.gif)
+![Replay: three failing runs trip the breaker, Claude gets a brief with both failing assertions, the audit names the loop, the fix lands and the tests pass](https://raw.githubusercontent.com/SidScott1410/reckon-mcp/main/assets/demo.gif)
 
-<sub>A replay in the demo sandbox. The tests, edits, hook and audit are real. The agent's turns are scripted at a fixed $0.07 each. [Watch a live, unscripted recovery](docs/HOW-IT-WORKS.md#how-spend-is-classified), or [run it yourself](demo/README.md).</sub>
+<sub>A replay in the demo sandbox. The tests, edits, hook and audit are real. The agent's turns are scripted at a fixed $0.07 each. [Watch a live, unscripted recovery](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#how-spend-is-classified), or [run it yourself](https://github.com/SidScott1410/reckon-mcp/blob/main/demo/README.md).</sub>
 
 ## Architecture
 
-![Hooks watch every tool call and can send a brief or stop the session. The MCP server carries the delegation rule and the tools. Bounded Haiku or Sonnet workers pass your verify command and a security diff scan before results go back.](assets/architecture.svg)
+![Hooks watch every tool call and can send a brief or stop the session. The MCP server carries the delegation rule and the tools. Bounded Haiku or Sonnet workers pass your verify command and a security diff scan before results go back.](https://raw.githubusercontent.com/SidScott1410/reckon-mcp/main/assets/architecture.svg)
 
-One local MCP server and one hook command. The analysis runs on your machine, from transcripts Claude Code already writes. [How each part works](docs/HOW-IT-WORKS.md).
+One local MCP server and one hook command. The analysis runs on your machine, from transcripts Claude Code already writes. [How each part works](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md).
 
 ## The evidence
 
-![Individual runs: the Stretcher was cheaper than Opus alone on all 30 tasks; with reckon heal the dearest session cost less than the cheapest one without it; with the breaker, sessions took 10 to 18 turns against 8 to 23](assets/evidence.svg)
+![Individual runs: the Stretcher was cheaper than Opus alone on all 30 tasks; with reckon heal the dearest session cost less than the cheapest one without it; with the breaker, sessions took 10 to 18 turns against 8 to 23](https://raw.githubusercontent.com/SidScott1410/reckon-mcp/main/assets/evidence.svg)
 
 | What we tested | Result | Conditions |
 |---|---|---|
-| [Bounded delegation](evals/results/stretcher_ab_2026-12-22/README.md) | **$1.82 against $17.13**, 30 of 30 solved by both, 6.4× less agent time | 30 SWE-bench Verified tasks, sent straight to the workers. Within 1 task of Opus on 30, which isn't proof of equal reliability |
-| [Autonomous delegation](evals/results/delegation_probe2_2026-12-22/README.md) | Opus delegated **14 of 15** bounded tasks and kept **6 of 6** sensitive or unclear ones. **14–22% net saving** | 38 headless runs, with Opus's own handover and review counted |
-| [`reckon heal`](evals/results/heal_ab_rerun_2026-12-22/README.md) | **51.5% lower cost per solved task**, 8.1 turns against 15.0 (p < 0.0001) | 30 Haiku sessions, one small repo with two known traps. 15 of 15 solved either way |
-| [Circuit breaker](docs/EVIDENCE.md#does-the-breaker-change-outcomes-ab-tests) | **Over 50% less spread** in cost (p = 0.031) and turns (p = 0.027). No significant change in the averages | 20 Haiku sessions on a planted loop |
-| [Quiet on real work](docs/HOW-IT-WORKS.md#how-spend-is-classified) | **1 alert in 2,188** tool calls, on tests that had failed three times running | 8 real sessions from one developer |
-| [Net-savings receipts](docs/HOW-IT-WORKS.md#stretch-delegate-bounded-work-to-a-cheaper-model) | **$0.88 reported, $1.15 real** | 14 autonomous delegations, replayed |
-| [Budget autonomy](evals/results/budget_autonomy_2026-12-22/README.md) | 14 of 14 scripted scenarios, 0 false terminations in 74 replays | Tuned on those replays. The first live test was inconclusive, so it stays opt-in |
+| [Bounded delegation](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/stretcher_ab_2026-12-22/README.md) | **$1.82 against $17.13**, 30 of 30 solved by both, 6.4× less agent time | 30 SWE-bench Verified tasks, sent straight to the workers. Within 1 task of Opus on 30, which isn't proof of equal reliability |
+| [Autonomous delegation](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe2_2026-12-22/README.md) | Opus delegated **14 of 15** bounded tasks and kept **6 of 6** sensitive or unclear ones. **14–22% net saving** | 38 headless runs, with Opus's own handover and review counted |
+| [`reckon heal`](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/heal_ab_rerun_2026-12-22/README.md) | **51.5% lower cost per solved task**, 8.1 turns against 15.0 (p < 0.0001) | 30 Haiku sessions, one small repo with two known traps. 15 of 15 solved either way |
+| [Circuit breaker](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/EVIDENCE.md#does-the-breaker-change-outcomes-ab-tests) | **Over 50% less spread** in cost (p = 0.031) and turns (p = 0.027). No significant change in the averages | 20 Haiku sessions on a planted loop |
+| [Quiet on real work](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#how-spend-is-classified) | **1 alert in 2,188** tool calls, on tests that had failed three times running | 8 real sessions from one developer |
+| [Net-savings receipts](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#stretch-delegate-bounded-work-to-a-cheaper-model) | **$0.88 reported, $1.15 real** | 14 autonomous delegations, replayed |
+| [Budget autonomy](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/budget_autonomy_2026-12-22/README.md) | 14 of 14 scripted scenarios, 0 false terminations in 74 replays | Tuned on those replays. The first live test was inconclusive, so it stays opt-in |
 
-The delegation, `heal` and budget tests were [registered in advance](evals/registrations/), with code hashes locked before the first paid run. The raw logs are in the repo, so [recomputing them costs $0.00](docs/EVIDENCE.md#run-the-tests-and-the-eval). The misses are published next to the wins.
+The delegation, `heal` and budget tests were [registered in advance](https://github.com/SidScott1410/reckon-mcp/tree/main/evals/registrations/), with code hashes locked before the first paid run. The raw logs are in the repo, so [recomputing them costs $0.00](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/EVIDENCE.md#run-the-tests-and-the-eval). The misses are published next to the wins.
 
 > **Before you delegate sensitive code:** `solved` means your check passed, not that the change is safe. The security scan raised no false alarms on 30 patches, but caught only 1 of 17 risky changes. Review the diff as you would anyone's.
 
@@ -64,26 +64,34 @@ The delegation, `heal` and budget tests were [registered in advance](evals/regis
 | We expected | We found | So |
 |---|---|---|
 | Hard tasks need the big model | Haiku or Sonnet finished 29 of 30 tasks, including 7 of the 8 in the hard group | the cheap model goes first, and Opus is the backstop |
-| Give Opus a cheaper worker and it will use it | it delegated 0 of 10, then [1 of 10](evals/results/delegation_probe_2026-12-22/README.md) once it could see the whole tool. With a firm rule in the server's instructions: [14 of 15](evals/results/delegation_probe2_2026-12-22/README.md) | showing it the tool wasn't enough. New wording in a new place worked, and we can't say which of the two did it. What's left of the cost is the handover, not the worker |
-| Stuck agents patch in circles | none did in 198 live runs: [118 on five traps](evals/results/plateau_live_2026-12-22/README.md) and [80 on SWE-bench](evals/registrations/2026-12-21_recovery_protocol.md). The loops we saw were the same failure repeating | the breaker focuses on repeats, and the search for a live plateau goes on |
-| Guardrails from `reckon heal` help new sessions finish | they finish for [half the cost](evals/results/heal_ab_rerun_2026-12-22/README.md), not more often: $0.0053 against $0.0108 per solved task (p < 0.0001), 15 of 15 solved either way. One small repo, with history written to contain its traps. The [first try](evals/results/heal_ab_2026-12-22/README.md) failed its registered test, and its 15 against 8 in completion came from our own permission list | right rules pay off; next is how often real history yields them |
+| Give Opus a cheaper worker and it will use it | it delegated 0 of 10, then [1 of 10](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe_2026-12-22/README.md) once it could see the whole tool. With a firm rule in the server's instructions: [14 of 15](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe2_2026-12-22/README.md) | showing it the tool wasn't enough. New wording in a new place worked, and we can't say which of the two did it. What's left of the cost is the handover, not the worker |
+| Stuck agents patch in circles | none did in 198 live runs: [118 on five traps](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/plateau_live_2026-12-22/README.md) and [80 on SWE-bench](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/registrations/2026-12-21_recovery_protocol.md). The loops we saw were the same failure repeating | the breaker focuses on repeats, and the search for a live plateau goes on |
+| Guardrails from `reckon heal` help new sessions finish | they finish for [half the cost](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/heal_ab_rerun_2026-12-22/README.md), not more often: $0.0053 against $0.0108 per solved task (p < 0.0001), 15 of 15 solved either way. One small repo, with history written to contain its traps. The [first try](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/heal_ab_2026-12-22/README.md) failed its registered test, and its 15 against 8 in completion came from our own permission list | right rules pay off; next is how often real history yields them |
 | A warning makes every run shorter | typical runs didn't change; the spread between runs more than halved | this is insurance against the bad session |
-| With no tests, new lines of code show progress | on impossible tasks, the runs that kept spending [wrote script after script](evals/results/budget_autonomy_2026-12-22/README.md) that nothing else used, and each line counted as progress | the score now asks what survived and discounts throwaway scripts |
+| With no tests, new lines of code show progress | on impossible tasks, the runs that kept spending [wrote script after script](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/budget_autonomy_2026-12-22/README.md) that nothing else used, and each line counted as progress | the score now asks what survived and discounts throwaway scripts |
 
 ## Install
 
-reckon-mcp is installed from GitHub, into a venv of its own (Python 3.11 or newer):
+Python 3.11 or newer. With [uv](https://docs.astral.sh/uv/), in one line:
+
+```bash
+uv tool install git+https://github.com/SidScott1410/reckon-mcp.git
+```
+
+Or with pip, into a venv of its own:
 
 ```bash
 python3 -m venv ~/.venvs/reckon-mcp
 ~/.venvs/reckon-mcp/bin/pip install git+https://github.com/SidScott1410/reckon-mcp.git
 ```
 
-> **Do not `pip install agentcost` or `pip install agent-cost`.** `agent-cost` is not on PyPI, and the PyPI package called `agentcost` is an unrelated project by someone else. reckon-mcp does not need it. If you want the optional live price feed and agent-cost, install them from GitHub through the `live` extra:
->
-> ```bash
-> ~/.venvs/reckon-mcp/bin/pip install "reckon-mcp[live] @ git+https://github.com/SidScott1410/reckon-mcp.git"
-> ```
+> **Don't `pip install reckon-mcp`.** That name on PyPI is held by an unrelated project, so it won't give you this tool. The same goes for `agentcost`.
+
+Prices come from a built-in snapshot. For the optional live price feed, add [tokenprice](https://github.com/SidScott1410/tokenprice) to the same venv:
+
+```bash
+~/.venvs/reckon-mcp/bin/pip install git+https://github.com/SidScott1410/tokenprice.git
+```
 
 For development (tests, eval, demo), clone it instead:
 
@@ -91,11 +99,12 @@ For development (tests, eval, demo), clone it instead:
 git clone https://github.com/SidScott1410/reckon-mcp && cd reckon-mcp
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 ```
- It needs `mcp` 2.4 or newer, the first release that can serve skills. That support is still marked beta in the SDK.
+
+It needs `mcp` 2.4 or newer, the first release that can serve skills. That support is still marked beta in the SDK.
 
 ## Wire it into Claude Code
 
-Use absolute paths to the venv's scripts. Hooks and MCP servers run outside your shell's activated venv. Below, replace `/path/to/venv` with that venv: `$HOME/.venvs/reckon-mcp` if you followed the install above, or `<clone>/.venv` for a development checkout.
+Use absolute paths to the venv's scripts. Hooks and MCP servers run outside your shell's activated venv. Below, replace `/path/to/venv` with that venv: `$HOME/.venvs/reckon-mcp` if you used pip as above, or `<clone>/.venv` for a development checkout. With uv, use the folder that `uv tool dir --bin` prints instead of `/path/to/venv/bin`.
 
 **1. The MCP server.** Project scope writes `.mcp.json` in the project root. Claude Code reads MCP servers from there, not from `.claude/settings.json`.
 
@@ -136,7 +145,7 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 }
 ```
 
-[Why it's wired this way](docs/HOW-IT-WORKS.md#wiring-notes).
+[Why it's wired this way](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#wiring-notes).
 
 ## What it exposes
 
@@ -147,7 +156,7 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 | tool | `get_fresh_eyes_brief(project_dir=None)` | the Fresh-Eyes brief on demand: the failing tests' source and assertions, `git diff --stat`, which `python`/`pytest` run, stale bytecode. No conversation in it, so a clean sub-agent can diagnose from it |
 | tool | `recommend_model_routing(task_complexity, latency_target_ms)` | stay on Opus or Sonnet, route to Haiku, or self-host, with the list prices and berth predictions behind the call |
 | tool | `estimate_deployment_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms)` | predicted cost per million served tokens and p95 latency on MI300X, H100, A100 and L40S, with SLA feasibility and the Pareto frontier |
-| tool | `stretch_delegate(task, verify_command, files)` | runs one bounded sub-task on Haiku or Sonnet in your checkout, checks the result, scans the diff for security-sensitive lines, and hands it back if it stalls. Always loaded, unlike the other tools, which Claude Code looks up when needed; `"alwaysLoad": false` in the server's config defers it too. See [how it works](docs/HOW-IT-WORKS.md#stretch-delegate-bounded-work-to-a-cheaper-model) |
+| tool | `stretch_delegate(task, verify_command, files)` | runs one bounded sub-task on Haiku or Sonnet in your checkout, checks the result, scans the diff for security-sensitive lines, and hands it back if it stalls. Always loaded, unlike the other tools, which Claude Code looks up when needed; `"alwaysLoad": false` in the server's config defers it too. See [how it works](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#stretch-delegate-bounded-work-to-a-cheaper-model) |
 | tool | `heal_guardrails(project_dir, all_projects)` | `reckon heal` from inside Claude Code: shows the exact `CLAUDE.md` diff in a form, and writes it only if you approve |
 | skill | `rate-limit-stretcher` | teaches Claude when to delegate and when not to. Claude Code loads it from the server in interactive sessions (2.1.331 or newer), not in `claude -p`. The rule itself is also in the server's instructions, which reach both |
 | hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, a patching plateau (3 edit-and-test cycles that pass no new test), or more than $1.50 spent while one failure keeps recurring. Each trip hands Claude the Fresh-Eyes brief inline |
@@ -162,10 +171,10 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 
 **What we're working on**
 
-1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. Next: less re-checking after a pass, and checks that don't fail on tests that were already broken, which caused 2 of the 3 hand-backs.
+1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. Next: less re-checking after a pass, and checks that don't fail on tests that were already broken, which caused 2 of the 3 hand-backs.
 2. **Next: a better estimate of Opus alone.** Receipts now count what Opus spends on handing over and reviewing. What's left is the guess at what Opus alone would have cost, which was 53% too high on 3 new tasks and is the main reason single receipts are off.
 3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
-4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent. A first, opt-in version is built (`RECKON_AUTONOMY_BUDGET_USD`, above), but its [first live test](evals/results/budget_autonomy_2026-12-22/README.md) was "not testable", and showed the gate missing the waste there was.
+4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent. A first, opt-in version is built (`RECKON_AUTONOMY_BUDGET_USD`, above), but its [first live test](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/budget_autonomy_2026-12-22/README.md) was "not testable", and showed the gate missing the waste there was.
 
 Also open: telling a new error in the same test apart from the same failure, finding a live setting where models plateau unaided, a labelled corpus of real loops to set the thresholds, and how often `reckon heal` finds a useful rule in real history.
 
@@ -175,11 +184,11 @@ Items 2 to 4 are research, so the answers may surprise us. They'll be published 
 
 | | |
 |---|---|
-| [THESIS.md](THESIS.md) | why agents need economic proprioception, and the open questions |
-| [How it works](docs/HOW-IT-WORKS.md) | every rule, the brief, delegation, pricing and fallbacks |
-| [Evidence](docs/EVIDENCE.md) | the breaker's A/B tests, and how to run the evals |
-| [Results](evals/results/) · [Registrations](evals/registrations/) | raw logs, reports and the protocols written before each test |
-| [Demo](demo/README.md) | a sandbox with a real trap, to watch a live model thrash and recover |
+| [THESIS.md](https://github.com/SidScott1410/reckon-mcp/blob/main/THESIS.md) | why agents need economic proprioception, and the open questions |
+| [How it works](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md) | every rule, the brief, delegation, pricing and fallbacks |
+| [Evidence](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/EVIDENCE.md) | the breaker's A/B tests, and how to run the evals |
+| [Results](https://github.com/SidScott1410/reckon-mcp/tree/main/evals/results/) · [Registrations](https://github.com/SidScott1410/reckon-mcp/tree/main/evals/registrations/) | raw logs, reports and the protocols written before each test |
+| [Demo](https://github.com/SidScott1410/reckon-mcp/blob/main/demo/README.md) | a sandbox with a real trap, to watch a live model thrash and recover |
 
 ## Status
 

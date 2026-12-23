@@ -1,21 +1,28 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # the first to read an SPDX license
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "reckon-mcp"
 version = "0.4.0"
-description = "Economic proprioception for Claude Code: live spend, loop-waste detection and inference placement as an MCP server plus hooks."
+description = "Economic proprioception for autonomous coding agents: live spend, loop breaking, repo memory and delegation to cheaper models, as an MCP server and hooks for Claude Code."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Sidney Scott" }]
 keywords = ["mcp", "claude-code", "agents", "cost", "hooks", "inference", "placement"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
-  "Topic :: Software Development :: Libraries",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance",
 ]
 # berth-placement is the one primitive published on PyPI (stdlib only, by
 # design), so it is a hard dependency. reckon_mcp still imports it lazily and
@@ -27,15 +34,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# tokenprice and agent-cost are not on PyPI. Note the PyPI name `agentcost` is
-# an unrelated project by someone else, so it is deliberately NOT referenced by
-# name here. Both are pulled from GitHub. Direct references are fine for a
-# local install but PyPI refuses them in uploaded metadata, so this extra must
-# change before reckon-mcp itself is published.
-live = [
-  "tokenprice @ git+https://github.com/SidScott1410/tokenprice",
-  "agentcost @ git+https://github.com/SidScott1410/agent-cost",
-]
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]
@@ -45,6 +43,9 @@ reckon = "reckon_mcp.healer:main"
 
 [project.urls]
 Homepage = "https://github.com/SidScott1410/reckon-mcp"
+Documentation = "https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md"
+Changelog = "https://github.com/SidScott1410/reckon-mcp/releases"
+Issues = "https://github.com/SidScott1410/reckon-mcp/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

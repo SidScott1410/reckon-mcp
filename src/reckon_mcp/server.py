@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import sys
 import threading
 from functools import partial
 from pathlib import Path
@@ -34,7 +35,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from pydantic import BaseModel, Field
 
-from . import delegations, hooks, stretcher
+from . import __version__, delegations, hooks, stretcher
 from .brief import build_brief
 from .healer import HealPlan, MarkerError, diagnose, plan_heal
 from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
@@ -348,7 +349,22 @@ def _quit(signum: int, _frame: object) -> None:
     os._exit(128 + signum)
 
 
+USAGE = """usage: reckon-mcp
+
+The reckon MCP server. It talks to an MCP client over stdin and stdout, so Claude Code starts it for you:
+
+  claude mcp add --scope project reckon -- /path/to/reckon-mcp
+
+options: -h, --help   --version"""
+
+
 def main() -> None:
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(USAGE)
+        return
+    if "--version" in sys.argv[1:]:
+        print(f"reckon-mcp {__version__}")
+        return
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # Claude Code is closing: take any running worker down too
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _quit)
