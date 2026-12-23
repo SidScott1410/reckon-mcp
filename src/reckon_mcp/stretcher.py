@@ -39,6 +39,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import delegations
+from .delegations import usd as _usd
 from .hooks import connect, state_dir
 from .ledger import Trajectory, _result_text, classify, default_transcript_dir, parse_records, parse_transcript
 from .plateau import EDIT_TOOLS, PlateauTracker, edited_path, is_test_file
@@ -760,28 +762,31 @@ def _label(model: str) -> str:
     return m.group(1).capitalize() if m else model
 
 
-def _usd(x: float) -> str:
-    return f"${x:.2f}" if x >= 0.10 else f"${x:.3f}"
-
-
 def estimate(run: WorkerRun, baseline: str) -> float:
     """What the baseline model might have cost for the same work."""
     return run.priced_at(baseline) * CALIBRATION
 
 
-def receipt(a: Attempt, baseline: str) -> str:
+def receipt(a: Attempt, baseline: str, handover_usd: float | None = None) -> str:
+    """What is known when the worker returns. The review comes after it, so this is never the final net."""
     est, cost, turns = estimate(a.run, baseline), a.run.cost_usd, a.run.turns
     who, t = _label(a.run.model), f"{turns} turn{'s' if turns != 1 else ''}"
+    spent = f"{_usd(cost)} worker"
+    if handover_usd is not None:
+        spent += f" + {_usd(handover_usd)} handover = {_usd(cost + handover_usd)}"
     if a.status == "escalate":
-        return f"Reckon Stretcher: handed back by {who} after {t} ({_usd(cost)} spent, {a.reason}); nothing saved"
+        return f"Reckon Stretcher: handed back by {who} after {t} ({spent}, {a.reason}); nothing saved"
     if a.status == "needs_review":
-        return (f"Reckon Stretcher: finished on {who} in {t} ({_usd(cost)} spent), needs a security review "
-                f"({a.reason}); no saving counted")
-    done = "solved" if a.status == "solved" else "finished, unchecked,"
+        return (f"Reckon Stretcher: finished on {who} in {t} ({spent}), needs a security review ({a.reason}); "
+                "no saving counted")
+    if a.status != "solved":
+        return f"Reckon Stretcher: finished, unchecked, on {who} in {t} ({spent}); no saving counted"
     if est <= 0:
-        return f"Reckon Stretcher: {done} on {who} in {t} ({_usd(cost)}; no {_label(baseline)} price to compare)"
-    return (f"Reckon Stretcher: {done} on {who} in {t} ({_usd(cost)} vs est. {_usd(est)} on {_label(baseline)}, "
-            f"~{max(0.0, 1 - cost / est):.0%} less)")
+        return f"Reckon Stretcher: solved on {who} in {t} ({spent}; no {_label(baseline)} price to compare)"
+    versus = f"Reckon Stretcher: solved on {who} in {t} ({spent}, vs est. {_usd(est)} on {_label(baseline)} alone)"
+    if handover_usd is None:
+        return f"{versus}; the main session's own cost isn't known yet, so no saving is claimed"
+    return f"{versus}; {delegations.verdict(est - cost - handover_usd)} before review"
 
 
 # ---------------------------------------------------------------- records and totals
@@ -803,12 +808,11 @@ def _finish(a: Attempt, baseline: str) -> dict:
     solved = a.status == "solved"
     # only checked work with nothing flagged counts as saved; anything else is money spent for nothing proven
     row = {"worker_usd": round(a.run.cost_usd, 6), "est_baseline_usd": round(est, 6),
-           "est_saved_usd": round(est - a.run.cost_usd if solved else -a.run.cost_usd, 6),
            "tokens_avoided": a.run.new_tokens() if solved else 0}
     con = connect()
     try:
         con.execute("UPDATE stretches SET status = ?, reason = ?, turns = ?, worker_usd = ?, est_baseline_usd = ?, "
-                    "est_saved_usd = ?, tokens_avoided = ?, finished_at = ? WHERE worker_session_id = ?",
+                    "tokens_avoided = ?, finished_at = ? WHERE worker_session_id = ?",
                     (a.status, a.reason, a.run.turns, *row.values(), time.time(), a.run.session_id))
         con.commit()
     finally:
@@ -823,9 +827,9 @@ def _abandon(sid: str, model: str) -> None:
     con = connect()
     try:
         if run.cost_usd:
-            con.execute("UPDATE stretches SET status = 'error', turns = ?, worker_usd = ?, est_saved_usd = ?, "
+            con.execute("UPDATE stretches SET status = 'error', turns = ?, worker_usd = ?, "
                         "finished_at = ? WHERE worker_session_id = ?",
-                        (run.turns, round(run.cost_usd, 6), -round(run.cost_usd, 6), time.time(), sid))
+                        (run.turns, round(run.cost_usd, 6), time.time(), sid))
         else:
             con.execute("DELETE FROM stretches WHERE worker_session_id = ?", (sid,))
         con.commit()
@@ -844,40 +848,68 @@ def worker_sessions() -> set[str]:
         con.close()
 
 
-BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, times "
-         f"{CALIBRATION:.2f}, minus what the workers cost. Over two sets of benchmark tasks that Opus also ran, the "
-         "price came out 24% too high on one and 23% too low on the other; single tasks were off by up to 2x. "
-         "On 3 new tasks it was 53% too high. "
-         "Hand-backs, unchecked runs and runs held for a security review count as losses, even if the review passes. "
-         "What the main session spends on handing over and reviewing isn't included, and it is most of the cost: "
-         "over 14 tasks Opus delegated by itself, these estimates added up to $4.16 saved, and the real saving was "
-         "$1.15. opus_tokens_avoided leaves out cache reads and counts only "
-         "checked work. Neither is a measure of plan limits.")
+BASIS = ("net_saved_usd is an estimate: what the baseline model might have cost on the solved tasks, minus "
+         "net_total_usd, which is the workers plus what the main session spent handing over and reviewing "
+         "(orchestrator_overhead_usd). Below 0, delegating cost more than it saved. Hand-backs, unchecked runs, runs "
+         "held for a security review, and runs whose main session can't be read (overhead_unknown) are credited with "
+         "nothing, and their workers still count as spent. The baseline is the workers' own tokens at that model's "
+         f"list price, times {CALIBRATION:.2f}. Over two sets of benchmark tasks that Opus also ran, it came out 24% "
+         "too high on one and 23% too low on the other, and 53% too high on 3 new tasks; single tasks were off by up "
+         "to 2x. opus_tokens_avoided leaves out cache reads, counts only checked work, and doesn't subtract what the "
+         "main session used. None of this is a measure of plan limits.")
+
+
+def _settle(only: str | None) -> None:
+    """Fill in overheads from the main sessions' transcripts: again for `only`, once for each other session."""
+    con = connect()
+    try:
+        where, args = (("parent_session_id = ?", (only,)) if only else
+                       ("parent_session_id IS NOT NULL AND overhead_usd IS NULL", ()))
+        for (sid,) in con.execute(f"SELECT DISTINCT parent_session_id FROM stretches WHERE {where}", args).fetchall():
+            if paths := transcripts_of(sid):
+                delegations.settle(con, parse_transcript(paths[0]))
+    finally:
+        con.close()
 
 
 def totals(parent: str | None = None) -> dict:
     """Delegations so far: for one parent session, or all of them."""
-    out = {"delegated": 0, "solved": 0, "needs_review": 0, "unverified": 0, "handed_back": 0, "worker_usd": 0.0,
-           "est_baseline_usd": 0.0, "est_saved_usd": 0.0, "opus_tokens_avoided": 0}
+    out = {"delegated": 0, "solved": 0, "needs_review": 0, "unverified": 0, "handed_back": 0, "overhead_unknown": 0,
+           "est_baseline_usd": 0.0, "opus_tokens_avoided": 0, "worker_usd": 0.0,
+           "orchestrator_overhead_usd": 0.0, "net_total_usd": 0.0, "net_saved_usd": 0.0}
     if not (state_dir() / "state.sqlite3").is_file():
         return out
+    _settle(parent)
     con = connect()
     try:
         where, args = ("WHERE parent_session_id = ?", (parent,)) if parent else ("", ())
-        rows = con.execute("SELECT status, baseline_model, worker_usd, est_baseline_usd, est_saved_usd, tokens_avoided "
+        rows = con.execute("SELECT status, baseline_model, worker_usd, est_baseline_usd, tokens_avoided, overhead_usd "
                            f"FROM stretches {where}", args).fetchall()
     finally:
         con.close()
-    for status, baseline, usd, est, saved, tokens in rows:
+    for status, baseline, usd, est, tokens, overhead in rows:
         if status == "running":
             continue
         out["delegated"] += 1
         out[status if status in ("solved", "needs_review", "unverified") else "handed_back"] += 1
-        out["worker_usd"] = round(out["worker_usd"] + usd, 6)
-        out["est_baseline_usd"] = round(out["est_baseline_usd"] + est, 6)
-        out["est_saved_usd"] = round(out["est_saved_usd"] + saved, 6)
         out["opus_tokens_avoided"] += tokens if "opus" in baseline else 0
+        out["overhead_unknown"] += overhead is None
+        credit = est if status == "solved" and overhead is not None else 0.0
+        out["est_baseline_usd"] = round(out["est_baseline_usd"] + credit, 6)
+        for k, v in delegations.net(status, usd, credit, overhead or 0.0).items():
+            out[k] = round(out[k] + v, 6)
     return out
+
+
+def _spent() -> float:
+    """By every worker so far, for RECKON_STRETCH_MAX_USD."""
+    if not (state_dir() / "state.sqlite3").is_file():
+        return 0.0
+    con = connect()
+    try:
+        return con.execute("SELECT COALESCE(SUM(worker_usd), 0) FROM stretches WHERE status != 'running'").fetchone()[0]
+    finally:
+        con.close()
 
 
 # ---------------------------------------------------------------- the tool
@@ -886,8 +918,10 @@ def totals(parent: str | None = None) -> dict:
 def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[str] | None = None,
             may_edit_tests: bool = False, parent: str | None = None, baseline: str | None = None,
             limits: Limits | None = None, cancel: threading.Event | None = None,
-            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False) -> dict:
-    """Delegate one task. Raises StretchError if it can't be started as asked."""
+            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False,
+            handover: Callable[[], float | None] = lambda: None) -> dict:
+    """Delegate one task. Raises StretchError if it can't be started as asked. `handover` says what the main session
+    has spent on this delegation; it's asked once the worker is done, when the calling reply is on disk."""
     if os.environ.get(WORKER_ENV):
         raise StretchError("this is already a Stretcher worker; it can't delegate again")
     if fcntl is None:
@@ -920,7 +954,7 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
         except OSError:
             raise StretchError("a worker is already running in this checkout; wait for it to finish") from None
         cap = float(os.environ.get("RECKON_STRETCH_MAX_USD") or 0)
-        if cap and totals()["worker_usd"] >= cap:
+        if cap and _spent() >= cap:
             raise StretchError(f"workers have already spent RECKON_STRETCH_MAX_USD (${cap:g}) in total")
         _record(sid, parent, d, model, baseline)
         try:
@@ -933,9 +967,15 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
             raise
         screen(a)
         row = _finish(a, baseline)
+    paid = handover()
+    known = paid is not None and (a.status != "solved" or row["est_baseline_usd"] > 0)
+    so_far = delegations.net(a.status, row["worker_usd"], row["est_baseline_usd"], paid or 0.0) if known else \
+        dict.fromkeys(("orchestrator_overhead_usd", "net_total_usd", "net_saved_usd"))
+    row = {**so_far, **row, "net_covers": "worker and handover, before review" if known else "unknown"}
     out = {"status": {"escalate": "escalated"}.get(a.status, a.status), "tier": d.tier, "model": model,
-           "routing_reason": d.reason, "receipt": receipt(a, baseline), "turns": a.run.turns, "wall_s": a.run.wall_s,
-           **row, "baseline_model": baseline, "worker_session_id": sid, "restore_tree": a.before}
+           "routing_reason": d.reason, "receipt": receipt(a, baseline, paid), "turns": a.run.turns,
+           "wall_s": a.run.wall_s, **row, "baseline_model": baseline, "worker_session_id": sid,
+           "restore_tree": a.before}
     if a.status == "escalate":
         out |= {"reason": a.reason, "restored": a.restored, "handoff": handoff(a),
                 "next": "Take this over yourself, starting from the hand-off. Don't delegate it again."}

@@ -45,17 +45,19 @@ import sys
 import time
 from pathlib import Path
 
-from . import shadow
+from . import delegations, shadow
 from .brief import build_brief
 from .ledger import (
     LOOP_MAX_GAP,
     RepeatAllowance,
+    Trajectory,
     allowance_covers,
-    audit_file,
+    build_report,
     failure_signature,
     failure_target,
     format_receipt,
     masked_test_failure,
+    parse_transcript,
     refused_before_running,
     requested_repeats,
     resolves,
@@ -141,10 +143,11 @@ CREATE TABLE IF NOT EXISTS stretches (
   turns INTEGER NOT NULL DEFAULT 0,
   worker_usd REAL NOT NULL DEFAULT 0,
   est_baseline_usd REAL NOT NULL DEFAULT 0,
-  est_saved_usd REAL NOT NULL DEFAULT 0,
+  est_saved_usd REAL NOT NULL DEFAULT 0, -- not used any more: it left out what the main session spent
   tokens_avoided INTEGER NOT NULL DEFAULT 0,
   started_at REAL,
-  finished_at REAL
+  finished_at REAL,
+  overhead_usd REAL
 );
 CREATE TABLE IF NOT EXISTS seen_messages (
   session_id TEXT NOT NULL,
@@ -169,6 +172,9 @@ def _migrate(con: sqlite3.Connection) -> None:
     cols = {r[1] for r in con.execute("PRAGMA table_info(plateau)")}
     if "trips" not in cols:
         con.execute("ALTER TABLE plateau ADD COLUMN trips INTEGER NOT NULL DEFAULT 0")
+        con.commit()
+    if "overhead_usd" not in {r[1] for r in con.execute("PRAGMA table_info(stretches)")}:
+        con.execute("ALTER TABLE stretches ADD COLUMN overhead_usd REAL")  # NULL: not known yet
         con.commit()
 
 
@@ -426,11 +432,28 @@ def hook_output(payload: dict, result: dict) -> dict | None:
 # ---------------------------------------------------------------- stop
 
 
+def _delegated(tr: Trajectory) -> str:
+    """What the session's delegations came to, the main session's own part included. The review is only known now."""
+    try:
+        line = delegations.session_line(tr)
+        if line:
+            con = connect()
+            try:
+                delegations.settle(con, tr)
+            finally:
+                con.close()
+        return line
+    except Exception:  # noqa: BLE001  the session's own receipt still shows
+        if os.environ.get("RECKON_DEBUG"):
+            raise
+        return ""
+
+
 def stop_receipt(payload: dict) -> str:
     path = payload.get("transcript_path")
     if path and os.path.isfile(path):
-        r = audit_file(path)
-        return r.receipt()
+        tr = parse_transcript(path)
+        return " | ".join(x for x in (build_report(tr).receipt(), _delegated(tr)) if x)
     # no transcript: fall back to what post-tool-use accumulated
     sid = str(payload.get("session_id") or "")
     try:

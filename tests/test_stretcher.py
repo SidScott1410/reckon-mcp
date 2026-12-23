@@ -58,8 +58,11 @@ def test_solved_only_when_the_check_passes_here(repo, plan, tmp_path):
     assert "+    return a + b" in r["diff"]
     # 2 turns: 2 x (1000 in, 500 out, 20,000 cache reads) at Opus prices, against the reported cost
     assert r["est_baseline_usd"] == pytest.approx(2 * (1000 * 4 + 500 * 20 + 20000 * 0.2) / 1e6)
-    assert r["est_saved_usd"] == pytest.approx(0.036 - 0.004) and r["tokens_avoided"] == 3000
-    assert r["receipt"] == "Reckon Stretcher: solved on Haiku in 2 turns ($0.004 vs est. $0.036 on Opus, ~89% less)"
+    assert r["worker_usd"] == pytest.approx(0.004) and r["tokens_avoided"] == 3000
+    # nobody said what the main session spent, so no saving is claimed
+    assert r["net_saved_usd"] is r["orchestrator_overhead_usd"] is None and r["net_covers"] == "unknown"
+    assert r["receipt"] == ("Reckon Stretcher: solved on Haiku in 2 turns ($0.004 worker, vs est. $0.036 on Opus "
+                            "alone); the main session's own cost isn't known yet, so no saving is claimed")
     log = json.loads((tmp_path / "log.json").read_text())
     assert log["worker"] == "1" and "--strict-mcp-config" in log["args"]
     assert not any("dangerously" in a or "bypass" in a for a in log["args"])
@@ -69,7 +72,7 @@ def test_a_worker_that_only_says_it_is_done_is_escalated(repo, plan):
     plan({"say": "All tests pass now."})
     r = stretch(TASK, repo, VERIFY)
     assert (r["status"], r["reason"]) == ("escalated", "check_failed")
-    assert r["est_saved_usd"] < 0 and r["tokens_avoided"] == 0
+    assert r["net_saved_usd"] is None and r["tokens_avoided"] == 0
     assert "assert -1 == 3" in r["handoff"] and "nothing saved" in r["receipt"]
 
 
@@ -148,11 +151,11 @@ def test_a_passing_fix_with_a_sensitive_line_needs_a_review_and_saves_nothing(re
     assert (flag["rule"], flag["file"]) == ("tls_verification", "calc.py")
     assert flag["text"] == "+    return s.get(u, verify=False)" and "certificate" in flag["reason"]
     assert "conclude" not in r["next"] and "Judge each one" in r["next"] and "Tell the user" in r["next"]
-    assert r["est_saved_usd"] == -r["worker_usd"] < 0 and r["tokens_avoided"] == 0
+    assert r["tokens_avoided"] == 0
     assert "needs a security review (tls_verification); no saving counted" in r["receipt"]
     t = stretcher.totals("p")
     assert (t["delegated"], t["solved"], t["needs_review"], t["handed_back"]) == (1, 0, 1, 0)
-    assert t["est_saved_usd"] < 0 and t["opus_tokens_avoided"] == 0
+    assert t["net_saved_usd"] == -r["worker_usd"] < 0 and t["opus_tokens_avoided"] == 0
     assert "verify=False" in (repo / "calc.py").read_text()  # left for the reviewer
 
 
@@ -183,7 +186,7 @@ def test_no_check_is_reported_as_unverified_and_saves_nothing(repo, plan):
     plan(FIX)
     r = stretch(TASK, repo)
     assert (r["status"], r["tier"]) == ("unverified", "sonnet")
-    assert r["est_saved_usd"] < 0 and "unchecked" in r["receipt"]
+    assert "unchecked" in r["receipt"] and "no saving counted" in r["receipt"]
 
 
 def test_opus_work_is_never_delegated(repo):
@@ -255,7 +258,9 @@ def test_totals_and_health_count_losses_and_skip_worker_transcripts(repo, plan, 
     assert h["session_id"] == sid
     t = h["stretcher"]["this_session"]
     assert (t["delegated"], t["solved"], t["handed_back"]) == (2, 1, 1)
-    assert t["est_saved_usd"] == pytest.approx(good["est_saved_usd"] + bad["est_saved_usd"])
+    # the session on disk doesn't show these calls: no credit for either, and both workers count as spent
+    assert t["overhead_unknown"] == 2 and t["est_baseline_usd"] == 0
+    assert t["net_saved_usd"] == pytest.approx(-good["worker_usd"] - bad["worker_usd"])
     assert t["opus_tokens_avoided"] == good["tokens_avoided"]
     assert stretcher.totals("someone-else")["delegated"] == 0
 
@@ -267,7 +272,7 @@ def test_a_haiku_worker_is_handed_back_before_the_long_prompt_price(repo, plan):
     t0 = time.monotonic()
     r = stretch(TASK, repo, VERIFY)
     assert (r["status"], r["reason"], r["turns"]) == ("escalated", "context_cap", 2)
-    assert time.monotonic() - t0 < 10 and "higher long-prompt price" in r["handoff"] and r["est_saved_usd"] < 0
+    assert time.monotonic() - t0 < 10 and "higher long-prompt price" in r["handoff"] and "nothing saved" in r["receipt"]
 
 
 def test_the_context_guard_leaves_finished_small_and_flat_priced_workers_alone(repo, plan, monkeypatch):
@@ -365,7 +370,7 @@ def test_money_spent_before_an_error_is_still_counted(repo, plan, tmp_path, monk
     with pytest.raises(StretchError):
         stretch(TASK, repo, VERIFY, parent="me")
     t = stretcher.totals("me")
-    assert t["handed_back"] == 1 and t["worker_usd"] > 0 and t["est_saved_usd"] == -t["worker_usd"]
+    assert t["handed_back"] == 1 and t["worker_usd"] > 0 and t["net_saved_usd"] == -t["worker_usd"]
 
 
 def test_a_total_spending_limit_refuses_the_next_worker(repo, plan, monkeypatch):

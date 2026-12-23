@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from fake_api import FakeApi, Step
 
-from reckon_mcp import server
-from reckon_mcp.ledger import refused_before_running
+from reckon_mcp import delegations, hooks, server
+from reckon_mcp.ledger import parse_transcript, refused_before_running
 from reckon_mcp.router import MODEL
 from reckon_mcp.stretcher import Limits, stretch
 
@@ -81,7 +81,7 @@ def test_budget_cap_stops_the_worker(api, repo):
     r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.02, 60))
     assert (r["status"], r["reason"]) == ("escalated", "budget_cap")
     assert len(api.seen) == 3  # Claude Code stops before it even runs the edit that came with the last reply
-    assert 0.02 <= r["worker_usd"] < 0.04 and r["est_saved_usd"] == -r["worker_usd"]
+    assert 0.02 <= r["worker_usd"] < 0.04 and "nothing saved" in r["receipt"]
     assert "a * b" in (repo / "calc.py").read_text() and "a * b" in r["handoff"]
 
 
@@ -348,6 +348,11 @@ def test_opus_gets_the_rule_and_the_whole_delegate_tool_in_its_first_request(api
         assert set(sent[name]["input_schema"]["properties"]) == set(tool.parameters["properties"])
 
 
+def r_parent(tmp_path, r):
+    """The main session: the one transcript that isn't the worker's."""
+    return next(p.stem for p in (tmp_path / "cfg/projects").glob("*/*.jsonl") if p.stem != r["worker_session_id"])
+
+
 def test_a_delegation_through_the_real_client_ends_with_the_solved_guidance(api, repo, tmp_path):
     """Opus calls the tool on turn 1; what comes back tells it to conclude."""
     name = "mcp__reckon__stretch_delegate"
@@ -369,3 +374,16 @@ def test_a_delegation_through_the_real_client_ends_with_the_solved_guidance(api,
     back = json.dumps([r["messages"] for r in api.seen if r["model"] == MODEL["opus"]][-1])
     assert "a + b" in (repo / "calc.py").read_text()
     assert "Do not rewrite a passing fix, and do not run the entire test suite" in back
+    # Opus's own calling reply is on disk by the time the worker is done, so the receipt can count it
+    last = [r["messages"] for r in api.seen if r["model"] == MODEL["opus"]][-1]
+    texts = [b["content"] if isinstance(b["content"], str) else "".join(x.get("text", "") for x in b["content"])
+             for m in last if isinstance(m["content"], list) for b in m["content"] if b.get("type") == "tool_result"]
+    r = json.loads(texts[-1])
+    assert 0 < r["orchestrator_overhead_usd"] < r["net_total_usd"] and r["net_covers"].startswith("worker and handover")
+    assert "handover = " in r["receipt"] and r["receipt"].endswith("before review")
+    # and the stop hook adds the review
+    path = next((tmp_path / "cfg/projects").glob(f"*/{r_parent(tmp_path, r)}.jsonl"))
+    line = hooks.stop_receipt({"transcript_path": str(path)})
+    found = delegations.attribute(parse_transcript(path))
+    assert len(found) == 1 and found[0].review_usd > 0 and "Stretcher (1 delegated): " in line
+    assert found[0].handover_usd == pytest.approx(r["orchestrator_overhead_usd"])

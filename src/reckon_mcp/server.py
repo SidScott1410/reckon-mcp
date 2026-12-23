@@ -34,7 +34,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.resolve import Elicit, Resolve
 from pydantic import BaseModel, Field
 
-from . import stretcher
+from . import delegations, stretcher
 from .brief import build_brief
 from .healer import HealPlan, MarkerError, diagnose, plan_heal
 from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
@@ -221,6 +221,13 @@ def estimate_deployment_frontier(model: str, prompt_tokens: int, output_tokens: 
     return estimate_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms, batch, arrival_rps).model_dump()
 
 
+def _handover(path: Path | None) -> float | None:
+    try:
+        return delegations.running_handover(parse_transcript(path)) if path else None
+    except Exception:  # noqa: BLE001  a receipt without it is still right; the finished work must not be lost
+        return None
+
+
 # Claude Code defers MCP tools: without this mark the model sees only the tool's name until it looks it up.
 @mcp.tool(meta={"anthropic/alwaysLoad": True})
 async def stretch_delegate(task: str, ctx: Context, verify_command: str | None = None,
@@ -255,7 +262,7 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
 
     work = partial(stretcher.stretch, task, root, verify_command, files, may_edit_tests,
                    parent=traj.session_id if traj else None, cancel=cancel, progress=progress,
-                   restore_on_handback=restore_on_handback)
+                   restore_on_handback=restore_on_handback, handover=partial(_handover, path))
     try:
         return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
     except stretcher.StretchError as e:

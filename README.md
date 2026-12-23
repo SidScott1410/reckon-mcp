@@ -128,7 +128,7 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 **What we're working on**
 
 1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. Next: less re-checking after a pass, and checks that don't fail on tests that were already broken, which caused 2 of the 3 hand-backs.
-2. **Next: receipts that show the real saving.** They leave out what Opus spends on handing over. Over 14 delegated tasks they claimed $4.16 saved; the real figure was $1.15. The estimate itself was 53% too high on 3 new tasks.
+2. **Next: a better estimate of Opus alone.** Receipts now count what Opus spends on handing over and reviewing. What's left is the guess at what Opus alone would have cost, which was 53% too high on 3 new tasks and is the main reason single receipts are off.
 3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
 4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent.
 
@@ -148,7 +148,7 @@ Items 2 to 4 are research, so the answers may surprise us. They'll be published 
 | skill | `rate-limit-stretcher` | teaches Claude when to delegate and when not to. Claude Code loads it from the server in interactive sessions (2.1.331 or newer), not in `claude -p`. The rule itself is also in the server's instructions, which reach both |
 | hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, a patching plateau (3 edit-and-test cycles that pass no new test), or more than $1.50 spent while one failure keeps recurring. Each trip hands Claude the Fresh-Eyes brief inline |
 | CLI | `reckon heal [--apply]` | this repo's recurring traps, mined from past sessions: the top three time and budget sinks, and `CLAUDE.md` guardrails (preview; `--apply` writes them, idempotently) |
-| hook | `reckon-hook stop` | the one-line receipt above |
+| hook | `reckon-hook stop` | the one-line receipt above, and the net saving if the session delegated |
 
 ### Stretch: delegate bounded work to a cheaper model
 
@@ -175,10 +175,32 @@ The worker is a headless Claude Code session in the same checkout. It can edit i
 Its changes stay in your files so you can build on them. Pass `restore_on_handback=true` to have them undone instead; the diff is returned either way.
 
 ```
-Reckon Stretcher: solved on Haiku in 3 turns ($0.012 vs est. $0.41 on Opus, ~97% less)
+Reckon Stretcher: solved on Haiku in 6 turns ($0.008 worker + $0.15 handover = $0.16, vs est. $0.42 on Opus alone); ~$0.26 net saved (est.) before review
 ```
 
-That line shows the format; the numbers are made up. The Opus figure is an estimate: the worker's own tokens at Opus list prices. On two sets of benchmark tasks that Opus also ran, the total came out 24% too high (40 tasks) and 23% too low (29 tasks), and single tasks were off by up to about 2x. On 3 new tasks it was 53% too high. It also leaves out what the main session spends on handing over and reviewing, which is most of the cost: over 14 tasks that Opus delegated by itself, the receipts added up to $4.16 saved, and the real saving was $1.15. Hand-backs, unchecked runs and runs held for a security review count as losses in the running totals, which are in the health resource. None of this measures your plan's limits.
+Handing work over isn't free: the main session pays to write the request and to check what comes back. That line counts the first. The review hasn't happened yet, so the receipt at Stop adds it:
+
+```
+… | Stretcher (1 delegated): $0.008 worker + $0.20 handover and review, ~$0.21 net saved (est.)
+```
+
+If delegating cost more than it saved, both lines say `no saving` and by how much. The numbers above show the format and are made up.
+
+| Field | What it is |
+|---|---|
+| `worker_usd` | what the Haiku or Sonnet worker cost |
+| `orchestrator_overhead_usd` | what the main session spent on the handover and the review, read from its own transcript |
+| `net_total_usd` | the two together |
+| `net_saved_usd` | the estimated cost on Opus alone, minus `net_total_usd`. Below 0, delegating cost more |
+
+The running totals, in the health resource, use the same fields.
+
+- **What counts as overhead:** the reply that calls the tool and the ones leading up to it, then every reply after a finished patch comes back, until the next delegation, your next message, or an edit in a folder the worker didn't touch. No reply is counted twice. An edit made through Bash isn't recognised as other work, so the overhead can come out too high.
+- **What gets no credit:** hand-backs, unchecked runs, runs held for a security review, and sessions whose transcript can't be read. Their cost still counts.
+- **How good it is:** replayed on [14 delegations](evals/results/delegation_probe2_2026-12-22/README.md) that Opus made by itself, it adds up to $0.88 saved. The real figure was $1.15, and the receipt before this one claimed $4.16. Single tasks were off by up to $0.38, in both directions, so trust the total more than any one line.
+- **Why it's still an estimate:** the cost on Opus alone is the worker's own tokens at Opus list prices. On two sets of benchmark tasks that Opus also ran, that came out 24% too high (40 tasks) and 23% too low (29 tasks), and 53% too high on 3 new ones.
+
+None of this measures your plan's limits.
 
 `RECKON_STRETCH_MODEL` changes the Haiku-tier model, and `RECKON_STRETCH_BASELINE` the model it's compared with. It needs a git repository, and macOS or Linux.
 

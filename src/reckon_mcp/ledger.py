@@ -111,6 +111,7 @@ class ToolCall(BaseModel):
     refused: bool = False  # the harness refused it before it ran (permission, approval): not an attempt
     test_counts: list[int] | None = None  # Bash test runs: [passed, total], when the summary could be read
     test_seconds: float | None = None  # how long the runner says the tests took
+    delegation: dict | None = None  # stretch_delegate only: the worker's id, status, costs and the files it changed
     tail: str = ""  # failures and test runs: the end of the output (`output` keeps the start)
     cost_usd: float = 0.0
     category: Category = "useful"
@@ -155,6 +156,7 @@ class RepeatAllowance(BaseModel):
 
 class Prompt(BaseModel):
     before_call: int  # index of the first tool call issued after this prompt
+    before_turn: int = 0  # and of the first model reply
     text: str
     allowance: RepeatAllowance | None = None
 
@@ -247,6 +249,18 @@ def _read_fingerprint(tur, text: str) -> str | None:
     return hashlib.sha1(body.encode("utf-8", "replace")).hexdigest() if body else None
 
 
+def _delegation(text: str) -> dict | None:
+    """What stretch_delegate returned, from the full text: `output` keeps only its start. None if no worker ran."""
+    try:
+        r = json.loads(text)
+        sid, status = r["worker_session_id"], r["status"]
+        return {"worker_session_id": str(sid), "status": str(status), "worker_usd": float(r["worker_usd"]),
+                "est_baseline_usd": float(r["est_baseline_usd"]),
+                "files": re.findall(r"(?m)^diff --git a/.+ b/(.+)$", str(r.get("diff") or ""))}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def _without_payload(tur: dict) -> dict:
     """Drop inline file bodies (base64 images can be hundreds of KB) once they have been fingerprinted."""
     f = tur.get("file")
@@ -288,7 +302,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                     order.append(b["id"])
                     turn.tool_ids.append(b["id"])
         elif typ == "user" and (text := user_prompt_text(rec)) is not None:
-            traj.prompts.append(Prompt(before_call=len(order), text=_clip(text, 2000),
+            traj.prompts.append(Prompt(before_call=len(order), before_turn=len(turns), text=_clip(text, 2000),
                                        allowance=requested_repeats(text)))
         elif typ == "user":
             tur = rec.get("toolUseResult")
@@ -304,6 +318,8 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                 if not c.is_error and c.name == "Bash":
                     c.is_error = masked_test_failure(str(c.input.get("command", "")), text)
                 c.output = _clip(text, 2000)
+                if c.name.endswith("stretch_delegate"):
+                    c.delegation = _delegation(text)
                 if c.name == "Bash":
                     counts = parse_test_counts(text) if _is_test(str(c.input.get("command", ""))) else None
                     c.test_counts = list(counts) if counts else None

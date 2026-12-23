@@ -42,7 +42,7 @@ Don't edit those files until it returns, and run one delegation at a time per ch
 - `escalated`: take over from `handoff`. The worker's changes are still in the tree, unless you passed `restore_on_handback`. Don't delegate the same task again.
 - `keep`: it wasn't delegated. Do it yourself.
 
-Show the user the `receipt` line as it is. The saving in it is an estimate at list prices, not a measure of their plan's limits.
+Show the user the `receipt` line as it is. The net in it is an estimate at list prices, before what your review costs, and not a measure of their plan's limits.
 
 ## Tests, for work you keep
 
