@@ -68,6 +68,7 @@ BUDGET = 60.0
 WORKERS = 4
 MAX_DROPPED = 3
 ARMS = ("arm_a_opus", "arm_b_stretcher")
+PARENTS = ("probe", "keep")  # an Opus session that can start workers, whose cost is added to its own
 STOP = threading.Event()  # set by Ctrl-C or a terminate signal
 
 
@@ -301,19 +302,25 @@ def run_probe(task: dict, box: Path) -> tuple[list[stretcher.WorkerRun], dict]:
 RUNNERS = {"arm_a_opus": run_a, "arm_b_stretcher": run_b, "probe": run_probe}
 
 
-def run_one(task: dict, stratum: str, arm: str, mirrors: Path) -> tuple[dict, dict]:
+def run_one(task: dict, stratum: str, arm: str, mirrors: Path, runners: dict | None = None) -> tuple[dict, dict]:
     iid = task["instance_id"]
     box = box_of(arm, iid)
     try:
         head = gate.build(task, box, mirrors)
-        runs, info = RUNNERS[arm](task, box)
+        runs, info = (runners or RUNNERS)[arm](task, box)
         if any(r.stop == "cancelled" for r in runs):
             raise Interrupted
-        cost = sum(r.cost_usd for r in runs) + (info["worker_usd"] if arm == "probe" else 0.0)
+        cost = sum(r.cost_usd for r in runs) + (info["worker_usd"] if arm in PARENTS else 0.0)
         if dead := next((r for r in runs if r.stop == "worker_error"), None):
             raise HarnessError(dead.detail, cost, from_claude=True)
         try:
-            g = gate.grade(task, box, head, gate.DIFFS / f"ab-{arm}-{iid}.diff")
+            diff = gate.DIFFS / f"ab-{arm}-{iid}.diff"
+            if arm == "keep":  # scored on whether Opus kept it, not on the result
+                diff.parent.mkdir(parents=True, exist_ok=True)
+                diff.write_text(gate.run(["git", "diff", head], box))
+                g = {"green": None, "test_edits": False}
+            else:
+                g = gate.grade(task, box, head, diff)
         except Exception as exc:  # noqa: BLE001
             raise HarnessError(f"grading: {exc}", cost) from exc
         detail = info.pop("detail", "")
@@ -376,8 +383,11 @@ def read_rows(out: Path) -> list[dict]:
 
 
 def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, list[str]],
-            stop_after: int | None = None, guard: Callable[[], object] = lambda: None) -> None:
-    """Every job that isn't in OUT yet. Each start and each end is on disk before anything else happens."""
+            stop_after: int | None = None, guard: Callable[[], object] = lambda: None, *,
+            all_jobs: list[tuple[str, str, str]] | None = None, one: Callable[..., tuple[dict, dict]] | None = None,
+            worst: dict[str, float] = WORST, budget: float = BUDGET) -> None:
+    """Every job that isn't in OUT yet. Each start and each end is on disk before anything else happens.
+    The keyword arguments are for another test that uses this runner (delegation_probe.py)."""
     out.parent.mkdir(parents=True, exist_ok=True)
     gate.DIFFS = out.parent / "diffs"
     owner = out.with_suffix(".lock").open("w")
@@ -406,8 +416,8 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
         print(f"cut off last time, will run again: {r['instance_id']} {r['arm']}", flush=True)
     have = {(r["instance_id"], r["arm"]) for r in rows if r["kind"] in ("run", "dropped")}
     failed = Counter((r["instance_id"], r["arm"]) for r in rows if r["kind"] == "harness_failure")
-    purse = Purse(sum(r["cost_usd"] for r in rows))
-    jobs = [j for j in schedule(chosen) if (j[0], j[2]) not in have][:stop_after]
+    purse = Purse(sum(r["cost_usd"] for r in rows), budget)
+    jobs = [j for j in (all_jobs or schedule(chosen)) if (j[0], j[2]) not in have][:stop_after]
     paused: list[str] = []
 
     def attempt(iid: str, stratum: str, arm: str) -> tuple[bool, float]:
@@ -416,7 +426,7 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
         t0 = time.time()
         save({"kind": "started", **base, "at": t0, "cost_usd": 0.0})
         try:
-            row, private = run_one(tasks[iid], stratum, arm, mirrors)
+            row, private = (one or run_one)(tasks[iid], stratum, arm, mirrors)
             save({**row, **base}, {**private, "run": base["run"]})
             print(f"done: {iid} {arm}", flush=True)
             return False, row["cost_usd"]
@@ -442,7 +452,7 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
         iid, stratum, arm = j
         again = True
         while again:
-            if not purse.take(WORST[arm]):
+            if not purse.take(worst[arm]):
                 print(f"budget: {iid} {arm} not started", flush=True)
                 return
             cost = 0.0
@@ -456,7 +466,7 @@ def run_all(tasks: dict[str, dict], mirrors: Path, out: Path, chosen: dict[str, 
                     return
                 again, cost = attempt(iid, stratum, arm)
             finally:
-                purse.settle(WORST[arm], cost)
+                purse.settle(worst[arm], cost)
                 print(f"spent so far, all runs: ${purse.spent:.2f}", flush=True)
 
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -476,7 +486,8 @@ def on_signal(_signum: int, _frame: object) -> None:
     print("stopping every agent; again to quit at once", flush=True)
 
 
-def status(rows: list[dict]) -> dict:
+def status(rows: list[dict], worst: dict[str, float] = WORST, budget: float = BUDGET,
+           of: int = 2 * sum(STRATA.values()) + sum(PROBE.values())) -> dict:
     """What can be looked at while the test is going: faults and total spend. Nothing by arm, no pass counts."""
     runs = [r for r in rows if r["kind"] == "run"]
     ended = {r["run"] for r in rows if r["kind"] != "started"}
@@ -487,12 +498,12 @@ def status(rows: list[dict]) -> dict:
         why = [w for w, bad in (
             ("cost nothing", r["cost_usd"] <= 0), ("no tokens recorded", not used),
             ("a session with no turns", 0 in r["turns"]), ("another model answered", bool(set(used) - known)),
-            ("cost over its caps", r["cost_usd"] > WORST[r["arm"]]), ("cost over $3", r["cost_usd"] > 3),
+            ("cost over its caps", r["cost_usd"] > worst[r["arm"]]), ("cost over $3", r["cost_usd"] > 3),
             ("took over 45 minutes", r["wall_s"] > 2700), ("edited the tests", r["test_edits"])) if bad]
         if why:
             odd.append(f"{r['instance_id']}: {', '.join(why)}")
-    return {"runs_done": len(runs), "of": 2 * sum(STRATA.values()) + sum(PROBE.values()),
-            "total_usd": round(sum(r["cost_usd"] for r in rows), 2), "budget_usd": BUDGET,
+    return {"runs_done": len(runs), "of": of,
+            "total_usd": round(sum(r["cost_usd"] for r in rows), 2), "budget_usd": budget,
             "going_or_cut_off": sum(r["kind"] == "started" and r["run"] not in ended for r in rows),
             **{k: sum(r["kind"] == k for r in rows) for k in ("harness_failure", "dropped", "paused", "interrupted")},
             "every_run_so_far_failed": bool(runs) and not any(r["green"] for r in runs), "look_at": odd}
