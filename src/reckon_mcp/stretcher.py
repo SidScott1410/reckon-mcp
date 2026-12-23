@@ -55,6 +55,7 @@ CONTEXT_SHARE = 0.85  # of the prompt size where a model's long-prompt rate star
 CHARS_PER_TOKEN = 3  # low for code, so that a tool result's size is over- and not underestimated
 # Workers' tokens at Opus prices came to $34.76 against a real $27.99 on 40 tasks, and to $12.06 against $15.64 on 29
 # others. 1.00 is within 25% on both; a factor fitted to either set isn't. See the Stretcher protocol, amendment 8.
+# On 3 tasks it wasn't fitted to, 1.00 was 53% too high: evals/results/delegation_probe2_2026-12-22.
 CALIBRATION = 1.00
 BLOCKED = "STRETCH_BLOCKED:"
 BASELINE = MODEL["opus"]
@@ -846,9 +847,11 @@ def worker_sessions() -> set[str]:
 BASIS = ("est_saved_usd is an estimate: the workers' own tokens at the baseline model's list price, times "
          f"{CALIBRATION:.2f}, minus what the workers cost. Over two sets of benchmark tasks that Opus also ran, the "
          "price came out 24% too high on one and 23% too low on the other; single tasks were off by up to 2x. "
+         "On 3 new tasks it was 53% too high. "
          "Hand-backs, unchecked runs and runs held for a security review count as losses, even if the review passes. "
-         "What the main session spends on "
-         "handing over and reviewing isn't included. opus_tokens_avoided leaves out cache reads and counts only "
+         "What the main session spends on handing over and reviewing isn't included, and it is most of the cost: "
+         "over 14 tasks Opus delegated by itself, these estimates added up to $4.16 saved, and the real saving was "
+         "$1.15. opus_tokens_avoided leaves out cache reads and counts only "
          "checked work. Neither is a measure of plan limits.")
 
 

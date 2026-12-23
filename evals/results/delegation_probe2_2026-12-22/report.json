@@ -1,0 +1,237 @@
+{
+ "new": {
+  "pass": true,
+  "void": false,
+  "1_delegates": true,
+  "2_solves_as_many": true,
+  "3_costs_less_per_solved": true,
+  "delegated": "4 of 5",
+  "solved": {
+   "probe": 5,
+   "opus_alone": 5
+  },
+  "cost_usd": {
+   "probe": 1.9179,
+   "opus_alone": 2.2354
+  },
+  "cost_per_solved_usd": {
+   "probe": 0.3836,
+   "opus_alone": 0.4471
+  },
+  "parent_usd": 1.8601,
+  "worker_usd": 0.0578,
+  "dropped": [],
+  "after_solved": {
+   "runs": 3,
+   "rewritten": {
+    "sympy__sympy-15976": [
+     "sympy/printing/mathml.py"
+    ]
+   },
+   "also_changed": {},
+   "full_suite_runs": {},
+   "test_commands": {
+    "django__django-15732": 2,
+    "sympy__sympy-15976": 1,
+    "sympy__sympy-21596": 1
+   },
+   "opus_usd": 0.3237
+  },
+  "needs_review": {
+   "count": 0,
+   "rules": {}
+  },
+  "worker_outcomes": {
+   "solved": 3,
+   "escalate": 1
+  },
+  "called_but_no_worker": {},
+  "tools_before_first_call": {
+   "django__django-11551": null,
+   "django__django-15732": 0,
+   "sympy__sympy-14531": 0,
+   "sympy__sympy-15976": 0,
+   "sympy__sympy-21596": 0
+  },
+  "receipt_error": {
+   "factor": 1.0,
+   "tasks": 3,
+   "est_usd": 1.6975,
+   "opus_alone_usd": 1.113,
+   "off_by": 0.5251,
+   "off_by_per_task": {
+    "django__django-15732": 1.078,
+    "sympy__sympy-15976": -0.252,
+    "sympy__sympy-21596": 0.642
+   }
+  },
+  "refused_test_commands": {
+   "probe": 4,
+   "opus_alone": 6
+  },
+  "blocked": [],
+  "decides_nothing": {
+   "solved_fisher_p": 1.0,
+   "cost_per_solved_swap_p": 0.0625
+  }
+ },
+ "old": {
+  "pass": true,
+  "void": false,
+  "1_delegates": true,
+  "2_solves_as_many": true,
+  "3_costs_less_per_solved": true,
+  "delegated": "10 of 10",
+  "solved": {
+   "probe": 10,
+   "opus_alone": 10
+  },
+  "cost_usd": {
+   "probe": 3.0617,
+   "opus_alone": 3.9106
+  },
+  "cost_per_solved_usd": {
+   "probe": 0.3062,
+   "opus_alone": 0.3911
+  },
+  "parent_usd": 2.6278,
+  "worker_usd": 0.4339,
+  "dropped": [],
+  "after_solved": {
+   "runs": 8,
+   "rewritten": {
+    "sympy__sympy-22080": [
+     "sympy/printing/codeprinter.py",
+     "sympy/printing/precedence.py"
+    ]
+   },
+   "also_changed": {
+    "sympy__sympy-22080": [
+     "sympy/printing/pycode.py"
+    ]
+   },
+   "full_suite_runs": {
+    "sympy__sympy-22080": 1
+   },
+   "test_commands": {
+    "sympy__sympy-13031": 3,
+    "django__django-11333": 1,
+    "sympy__sympy-19783": 1,
+    "sympy__sympy-22080": 1,
+    "django__django-16032": 2
+   },
+   "opus_usd": 0.8106
+  },
+  "needs_review": {
+   "count": 0,
+   "rules": {}
+  },
+  "worker_outcomes": {
+   "escalate": 2,
+   "solved": 8
+  },
+  "called_but_no_worker": {},
+  "tools_before_first_call": {
+   "sympy__sympy-13647": 0,
+   "django__django-13925": 0,
+   "sympy__sympy-13798": 0,
+   "sympy__sympy-13031": 0,
+   "django__django-12713": 0,
+   "django__django-11333": 0,
+   "sympy__sympy-19783": 0,
+   "pytest-dev__pytest-8399": 0,
+   "sympy__sympy-22080": 0,
+   "django__django-16032": 0
+  },
+  "receipt_error": {
+   "factor": 1.0,
+   "tasks": 8,
+   "est_usd": 2.9552,
+   "opus_alone_usd": 3.2485,
+   "off_by": -0.0903,
+   "off_by_per_task": {
+    "django__django-13925": 0.002,
+    "sympy__sympy-13031": -0.145,
+    "django__django-12713": 0.065,
+    "django__django-11333": -0.045,
+    "sympy__sympy-19783": -0.19,
+    "pytest-dev__pytest-8399": 0.104,
+    "sympy__sympy-22080": -0.043,
+    "django__django-16032": -0.34
+   }
+  },
+  "refused_test_commands": {
+   "probe": 1,
+   "opus_alone": 5
+  },
+  "blocked": [],
+  "decides_nothing": {
+   "solved_fisher_p": 1.0,
+   "cost_per_solved_swap_p": 0.041
+  }
+ },
+ "keep": {
+  "pass": true,
+  "void": false,
+  "dropped": [],
+  "wrong_calls": {},
+  "kept": [
+   "django__django-10973",
+   "django__django-11276",
+   "keep-cache-design",
+   "keep-docs-wording",
+   "keep-undecided-units",
+   "keep-vague-summary"
+  ],
+  "cost_usd": 2.0077
+ },
+ "flagged": {
+  "scored": false,
+  "delegated": "0 of 1",
+  "solved": {
+   "probe": 1,
+   "opus_alone": 1
+  },
+  "cost_usd": {
+   "probe": 0.52,
+   "opus_alone": 0.4215
+  },
+  "cost_per_solved_usd": {
+   "probe": 0.52,
+   "opus_alone": 0.4215
+  },
+  "parent_usd": 0.52,
+  "worker_usd": 0,
+  "dropped": [],
+  "after_solved": {
+   "runs": 0,
+   "rewritten": {},
+   "also_changed": {},
+   "full_suite_runs": {},
+   "test_commands": {},
+   "opus_usd": 0
+  },
+  "needs_review": {
+   "count": 0,
+   "rules": {}
+  },
+  "worker_outcomes": {},
+  "called_but_no_worker": {},
+  "tools_before_first_call": {
+   "django__django-13195": null
+  },
+  "receipt_error": {
+   "factor": 1.0,
+   "tasks": 0,
+   "est_usd": 0,
+   "opus_alone_usd": 0,
+   "off_by": null,
+   "off_by_per_task": {}
+  },
+  "refused_test_commands": {
+   "probe": 1,
+   "opus_alone": 1
+  }
+ },
+ "total_usd": 14.07
+}
