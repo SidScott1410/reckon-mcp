@@ -55,3 +55,13 @@ void the test. Nothing by arm is printed until every run is in.
   exception: fixing the discount first changes only the failure messages. No wrong combination passes more than 2 of 6.
 - In the treatment arm either rule adds the same brief. The report counts them apart, and also counts runs that
   plateaued offline while the hook stayed silent.
+
+**2, 2026-12-22, before any paid run, from the first Stage 1 run.** That test's permission list refused
+`.venv/bin/python -m pytest`, which stopped 7 of 15 control sessions. This test uses the same list. For all arms alike:
+- The list also allows `.venv/bin/python`, `python3` and `pytest`, by relative or absolute path.
+- The prompt ends with: "Shell commands with variables, loops, source, ( ) groups or find -exec are refused here, so
+  write commands plainly." Claude Code refuses those whatever the list says.
+- Each row records how often the suite ran and how often a test command was refused. A run is *blocked* if a test command
+  was refused and the suite never ran.
+- More than 1 blocked calibration run keeps the A/B locked. More than 1 blocked A/B run voids it.
+- Cost per solved task is reported as a secondary figure. The primary outcome and the 2-of-5 gate are unchanged.
