@@ -1,0 +1,40 @@
+{
+ "files": {
+  "src/reckon_mcp/__init__.py": "ef42e2b2934eec58b84502558fc8d4d011501325331716752d8d017759a086f9",
+  "src/reckon_mcp/brief.py": "6068f360ba114e20632acf73ffc576190bb9391809ac48f8f85b155358cb23dd",
+  "src/reckon_mcp/healer.py": "8d6ee85919f6338a3a68280416347ad019e508c2c042b4f71de0dba3e75b5347",
+  "src/reckon_mcp/hooks.py": "736e6436719efd2a3dad75ea323a8b1451466fa78f950ba462f426c43695f3da",
+  "src/reckon_mcp/ledger.py": "bb69a097f1e300ae59e8aebf1ebf720e9219f2c1265f80eec607d897b42e9948",
+  "src/reckon_mcp/placement.py": "c5d0c6c0c9a35b46e03fdfc77957ff76b8728ff4670409601502649947db3356",
+  "src/reckon_mcp/plateau.py": "c88228e2123c280a4d073bd42912f5644858d2ec5a534d124b1020847827b90e",
+  "src/reckon_mcp/pricing.py": "03806bf75f28a75731fac6440e3c0ac1224f39e1f03f2fed2643b20ca22bce6f",
+  "src/reckon_mcp/router.py": "85febc80fc5a6f8b7690c56104a117dbac356697f4b25121f3679fa5739c1aa1",
+  "src/reckon_mcp/routing.py": "22c8b327bf57957b090b5d95f7946e16816e4e5ef4dd969cbde7041aaa216127",
+  "src/reckon_mcp/server.py": "a44056fdb88f927b3c15abffffa9b33628d1c69ef75007e38fa878f9abde1164",
+  "src/reckon_mcp/shadow.py": "d50baa9a3b745bdeac8c41fc1ca2548f6aed51292db8024e9b0bfdc25e1c67ab",
+  "src/reckon_mcp/stretcher.py": "375047b31d1d44d7bd0963a2d83422872b3da2d26e4040f192a1533d3c632958",
+  "src/reckon_mcp/synthetic.py": "eaadaf0de556f44ad6345b62e0e2b031978a00759d8cff5d4743b2366d51b362",
+  "src/reckon_mcp/skills/rate-limit-stretcher/SKILL.md": "882044b6cf46ada52e51901ea1b2c571148c154b7c52d8672ca653f72a7a12f1",
+  "evals/stretcher_ab.py": "34095d3afcad22def744252833b6d8709812f74743e120d31bc48fa48fad9eb3",
+  "evals/swe_gate.py": "97be5d893ffcdca0d23143ddea53a2227eadc1f948e076faf52ce8d9f3b666ad",
+  "evals/plateau_miner.py": "3cbd2c94c7a009cd9ded0143bf949063c038a3881d6c93b3f02a55e058644989",
+  "evals/delegation_probe.py": "ee74c0e5b38e35c7bf6a8a9953d5be96315285f6a0b6efdf06c41a8c8cba2b1b",
+  "evals/registrations/2026-12-22_delegation_probe2.md": "546681903b41967d8cb14ac31dbd6140526b39a9dbef627b469974a176f11a25",
+  "evals/registrations/2026-12-22_delegation_probe2_tasks.json": "66392e4b6f5c5279ed28be86d98fe0c0ba61c5dc820ebd6e304150bd53b5aa9f",
+  "evals/registrations/2026-12-22_delegation_probe_tasks.json": "57640f4f582d1640384a11351d82c40074502564702667410348d55f3a012bf1"
+ },
+ "task_rows": "2f0d1edda35fb842fbbeb895235000318473384aeb7f73be685c9c3c7cddcd8b",
+ "claude_code": "2.1.354",
+ "mcp": "2.4.0",
+ "models": {
+  "haiku": "claude-haiku-5-5",
+  "sonnet": "claude-sonnet-5-6",
+  "opus": "claude-opus-5-6"
+ },
+ "limits": {
+  "turns": 100,
+  "usd": 3.0,
+  "wall_s": 3600
+ },
+ "budget_usd": 25.0
+}
