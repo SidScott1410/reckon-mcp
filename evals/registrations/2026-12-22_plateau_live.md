@@ -65,3 +65,12 @@ void the test. Nothing by arm is printed until every run is in.
   was refused and the suite never ran.
 - More than 1 blocked calibration run keeps the A/B locked. More than 1 blocked A/B run voids it.
 - Cost per solved task is reported as a secondary figure. The primary outcome and the 2-of-5 gate are unchanged.
+
+**3, 2026-12-22, a correction, and a repeat calibration registered before it runs.**
+- **Amendment 2 is wrong to say "before any paid run".** The calibration had already been run on the first lock (commit
+  `27d6719`), about 15 minutes before amendment 2 was written. Whoever wrote amendment 2 hadn't seen it.
+- **That calibration stands: 0 of 5 plateaued, so the A/B stays locked.** The permission fault didn't affect it. All 5
+  sessions ran the suite, none was blocked, and all 5 solved the task, held-out cases included.
+- **A second calibration of 5 runs** goes ahead on the corrected setup, as a check that the setup didn't cause the first
+  result. **It can't open the A/B, whatever it shows**, because trying a gate again until it opens would defeat it. Both
+  results are reported. If 2 or more of the 5 plateau, an A/B needs a new registration.
