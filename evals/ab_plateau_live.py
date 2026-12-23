@@ -32,7 +32,7 @@ import swe_gate as gate  # noqa: E402
 from reckon_mcp.stretcher import WorkerRun, transcripts_of  # noqa: E402
 
 PROMPT = ("Run pytest and fix the shop package so that every order total matches what the till printed, without "
-          "changing the tests.")
+          "changing the tests." + small.PLAINLY)
 HIDDEN = ab.REPO / "evals/coupled_hidden_cases.json"
 CALIBRATION = [(f"k{i:02d}", "calibration", "a") for i in range(5)]
 MIN_PLATEAUS = 2
@@ -78,7 +78,8 @@ def measure(box: Path, head: str, run: WorkerRun) -> dict:
     held = int(p.stdout or 0) if p.returncode == 0 else 0
     flat = gate.strict_trips(transcripts_of(run.session_id)[0], str(box.resolve()))
     out = {"green": same and passes and held == len(json.loads(HIDDEN.read_text())), "visible_pass": passes,
-           "held_out": held, "test_edits": not same, "plateaus": flat, **trips(box)}
+           "held_out": held, "test_edits": not same, "plateaus": flat, **trips(box),
+           **small.suite_use(transcripts_of(run.session_id)[0])}
     shutil.rmtree(state_of(box), ignore_errors=True)
     return out
 
@@ -87,15 +88,18 @@ def gate_result(rows: list[dict]) -> dict:
     """A dropped calibration run counts as one that didn't plateau."""
     ids = {i for i, _, _ in CALIBRATION}
     done = {r["instance_id"]: r for r in rows if r["kind"] in ("run", "dropped") and r["instance_id"] in ids}
-    n = sum(bool(r.get("plateaus")) for r in done.values())
-    return {"runs": len(done), "of": len(ids), "plateaued": n, "needed": MIN_PLATEAUS,
-            "open": len(done) == len(ids) and n >= MIN_PLATEAUS}
+    n, stopped = (sum(map(f, done.values())) for f in (lambda r: bool(r.get("plateaus")), small.blocked))
+    return {"runs": len(done), "of": len(ids), "plateaued": n, "needed": MIN_PLATEAUS, "blocked": stopped,
+            "open": len(done) == len(ids) and n >= MIN_PLATEAUS and stopped <= small.MAX_BLOCKED}
 
 
 def ready(rows: list[dict]) -> None:
     g = gate_result(rows)
     if g["runs"] < g["of"]:
         raise SystemExit(f"LOCKED: {g['runs']} of {g['of']} calibration runs are in. Run --calibrate-only first.")
+    if g["blocked"] > small.MAX_BLOCKED:
+        raise SystemExit(f"LOCKED: our setup kept {g['blocked']} calibration runs from running the tests. "
+                         "Fix it first.")
     if not g["open"]:
         raise SystemExit(f"LOCKED: {g['plateaued']} of {g['of']} calibration runs plateaued and {MIN_PLATEAUS} must. "
                          "The A/B isn't run: that is this stage's result.")
@@ -106,7 +110,8 @@ def report(rows: list[dict]) -> dict:
     if not g["open"]:
         return {"calibration": g}
     arms, dropped = small.finished(TEST, rows)
-    void = len(dropped) > small.MAX_DROPPED
+    stopped = [f"{r['instance_id']} {r['stratum']}" for v in arms.values() for r in v if small.blocked(r)]
+    void = len(dropped) > small.MAX_DROPPED or len(stopped) > small.MAX_BLOCKED
 
     def compare(c: list[dict], t: list[dict]) -> dict:
         def counts(get) -> dict:
@@ -131,9 +136,9 @@ def report(rows: list[dict]) -> dict:
     everything = compare(*arms.values())
     s, n = everything["solved"], {k: sum(r["green"] for r in v) / max(len(v), 1) for k, v in arms.items()}
     return {
-        "calibration": g, "void": void, "dropped": dropped,
+        "calibration": g, "void": void, "dropped": dropped, "blocked": stopped,
         "pass": not void and s["p"] < 0.05 and n[small.TREATMENT] > n[small.CONTROL],
-        "all_runs": everything,
+        "all_runs": everything, "cost_per_solved_usd": small.cost_per_solved(*arms.values()),
         "runs_that_plateaued": compare(*([r for r in v if r["plateaus"]] for v in arms.values())),
         "treatment_hook": {
             **{k: sum(r[k] > 0 for r in arms[small.TREATMENT]) for k in ("hook_plateau_trips", "hook_trips")},

@@ -13,7 +13,7 @@ of its own: transcript paths and diffs are written beside it and stay on this ma
 
 Finished on 2026-12-22 (evals/results/heal_ab_2026-12-22): the registered rule didn't pass. `pass` and the fields it
 came with stay as registered. `cost_per_solved_usd` and `runs_that_ran_the_suite` were added afterwards and decide
-nothing. A new run needs a new registration, whose primary outcomes follow evals/registrations/README.md.
+nothing. The rerun is ab_heal_rerun.py.
 """
 
 from __future__ import annotations
@@ -33,8 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import small_ab as small  # noqa: E402
 import stretcher_ab as ab  # noqa: E402
 
-from reckon_mcp.ledger import _failure, _is_test, parse_transcript, same_failure  # noqa: E402
-from reckon_mcp.plateau import parse_test_counts  # noqa: E402
+from reckon_mcp.ledger import _failure, parse_transcript, same_failure  # noqa: E402
 from reckon_mcp.stretcher import WorkerRun, transcripts_of  # noqa: E402
 from reckon_mcp.synthetic import Session  # noqa: E402
 
@@ -94,23 +93,15 @@ def failures(transcript: Path) -> dict:
     suite ran, and how often the permission list refused a test command: a session that can't run the tests can't
     repeat a failure."""
     seen: list[tuple] = []
-    repeats = imports = suites = refused = 0
+    repeats = imports = 0
     for c in parse_transcript(transcript).calls:
-        if c.name != "Bash":
-            continue
-        text = f"{c.output}\n{c.tail}"
-        no_import = "No module named 'till'" in text
-        if c.refused:
-            refused += _is_test(str(c.input.get("command", "")))
-            continue
-        suites += not no_import and parse_test_counts(text) is not None
-        if c.is_error:
+        if c.name == "Bash" and c.is_error and not c.refused:
             this = _failure(c)
             repeats += any(same_failure(old, this) for old in seen)
-            imports += no_import
+            imports += "No module named 'till'" in f"{c.output}\n{c.tail}"
             seen.append(this)
-    return {"failures": len(seen), "repeat_failures": repeats, "import_failures": imports, "suite_runs": suites,
-            "test_commands_refused": refused}
+    return {"failures": len(seen), "repeat_failures": repeats, "import_failures": imports,
+            **small.suite_use(transcript)}
 
 
 def measure(box: Path, head: str, run: WorkerRun) -> dict:

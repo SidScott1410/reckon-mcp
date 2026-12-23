@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fake_api import FakeApi, Step
 
+from reckon_mcp.ledger import refused_before_running
 from reckon_mcp.stretcher import Limits, stretch
 
 pytestmark = pytest.mark.skipif(not shutil.which("claude"), reason="Claude Code isn't installed")
@@ -179,6 +180,32 @@ def test_stopping_the_ab_stops_every_agent_and_a_restart_counts_the_money(api, t
     rows = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text().splitlines()]
     assert sum(r["kind"] == "run" for r in rows) == n
     assert float(again.stdout.rsplit("$", 1)[1].split()[0]) >= round(lost, 2)
+
+
+def test_the_small_ab_sandboxes_let_a_session_run_its_tests(api, tmp_path):
+    """A permission list that refused `.venv/bin/python -m pytest` decided the first heal A/B."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+    import ab_heal
+    import small_ab as small
+
+    box = tmp_path / "ab-a-r00"
+    small.make_box(ab_heal.TEST, box, small.CONTROL)
+    places = ["", ".venv/bin/", "./.venv/bin/", f"{box}/.venv/bin/", "PYTHONPATH=src .venv/bin/", "PYTHONPATH=src "]
+    cmds = [p + c for p in places for c in ("python -m pytest -q", "python3 -m pytest -q 2>&1 | tail -40", "pytest")]
+    cmds += ["export PYTHONPATH=src; .venv/bin/python -m pytest -q", "env PYTHONPATH=src .venv/bin/pytest",
+             "cat pyproject.toml; echo ---; .venv/bin/python -m pytest -q 2>&1 | tail -5",
+             "ls .venv/bin | head -30 && .venv/bin/python -m pytest -q", ".venv/bin/python -B -c 'print(1)'",
+             "PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -q", "find . -name __pycache__ -exec rm -rf {} +",
+             "rm -rf src/till/__pycache__ tests/__pycache__ && PYTHONPATH=src .venv/bin/python -m pytest -q"]
+    api.steps = [*(("Bash", {"command": c}) for c in cmds), "Done."]
+    subprocess.run(["claude", "-p", "hi", "--model", small.HAIKU, "--permission-prompts", "none", "--setting-sources",
+                    "project", "--allowedTools", *small.allowed(box), "--disallowedTools", *small.DENIED], cwd=box,
+                   env={**os.environ, "PATH": f"{box}/.venv/bin:{os.environ['PATH']}"}, stdin=subprocess.DEVNULL,
+                   capture_output=True, timeout=110)
+    got = api.results()
+    assert len(got) == len(cmds)
+    assert not [c for c, (_, text) in zip(cmds, got, strict=True) if refused_before_running(text) or "denied" in text]
+    assert "6 failed" not in got[-1][1] and "3 failed, 3 passed" in got[-1][1]
 
 
 INSTRUCTED = """from mcp.server import MCPServer

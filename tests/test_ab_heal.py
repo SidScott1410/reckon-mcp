@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
 
 import ab_heal  # noqa: E402
+import ab_heal_rerun  # noqa: E402
 import ab_plateau_live  # noqa: E402
 import small_ab as small  # noqa: E402
 import stretcher_ab as ab  # noqa: E402
@@ -115,6 +116,38 @@ def test_a_refused_test_command_is_counted_and_is_not_a_suite_run(tmp_path):
     s.write(tmp_path / "s.jsonl")
     got = ab_heal.failures(tmp_path / "s.jsonl")
     assert (got["suite_runs"], got["test_commands_refused"], got["failures"]) == (0, 1, 0)
+
+
+def test_the_first_runs_archive_gives_the_same_counts_of_suite_runs_and_blocked_runs():
+    check = [json.loads(x) for x in (ARCHIVE / "transcript_check.jsonl").read_text().splitlines()]
+    assert [r["instance_id"] for r in check if small.blocked(r)] == ["r00", "r06", "r09", "r10", "r11", "r12", "r13"]
+
+
+def again(cost_t=0.02, unsolved_c=0, unsolved_t=0, stopped=0):
+    return [{"kind": "run", "instance_id": i, "stratum": s, "arm": arm, "turns": [10], "stops": [""], "failures": 2,
+             "cost_usd": (0.03 if arm == "a" else cost_t) + int(i[1:]) / 1e4, "import_failures": 0,
+             "source_right": True, "repeat_failures": 1,
+             "green": int(i[1:]) >= (unsolved_c if arm == "a" else unsolved_t),
+             "suite_runs": int(not (arm == "a" and int(i[1:]) < stopped)), "test_commands_refused": 1}
+            for i, s, arm in small.jobs(ab_heal_rerun.TEST)]
+
+
+def test_the_rerun_applies_its_two_registered_outcomes():
+    def got(**kw):
+        r = ab_heal_rerun.report(again(**kw))
+        return r["void"], r["A_verified_completion"]["pass"], r["B_cost_per_solved_usd"]["pass"]
+
+    assert got() == (False, False, True)
+    assert got(cost_t=0.03) == (False, False, False) and got(cost_t=0.05) == (False, False, False)
+    assert got(cost_t=0.03, unsolved_c=7) == (False, True, True)  # the same cost over fewer solved
+    assert got(unsolved_t=1)[2] and not got(cost_t=0.001, unsolved_t=2)[2]
+    assert got(stopped=1) == (False, False, True) and got(stopped=2) == (True, False, False)
+
+
+def test_cost_per_solved_without_a_solved_run_has_no_p():
+    c = [{"green": False, "cost_usd": 1.0}] * 3
+    assert small.cost_per_solved(c, [{"green": True, "cost_usd": 1.0}] * 3) == {
+        "control": None, "treatment": 1.0, "change": None, "p": None}
 
 
 def test_fisher_matches_known_values():

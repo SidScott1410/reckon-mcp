@@ -134,6 +134,13 @@ def test_the_ab_stays_locked_below_two_of_five(monkeypatch, tmp_path, rows, why)
     assert len(ab.read_rows(out)) == len(rows)
 
 
+def test_calibration_runs_that_our_setup_blocked_keep_it_locked():
+    rows = [{**r, "suite_runs": int(k > 1), "test_commands_refused": 1} for k, r in enumerate(calibration(5))]
+    with pytest.raises(SystemExit, match="LOCKED: our setup kept 2 calibration runs"):
+        live.ready(rows)
+    live.ready([rows[1], *calibration(5)[:1], *rows[2:]])
+
+
 def test_two_of_five_open_it_and_calibration_runs_stay_out_of_the_result(monkeypatch, tmp_path):
     out = tmp_path / "out.jsonl"
     out.write_text("".join(json.dumps(r) + "\n" for r in calibration(2)))
@@ -153,4 +160,5 @@ def test_two_of_five_open_it_and_calibration_runs_stay_out_of_the_result(monkeyp
 
 def test_the_report_before_the_gate_opens_is_only_the_calibration():
     assert live.report(calibration(1)) == {"calibration": {"runs": 5, "of": 5, "plateaued": 1, "needed": 2,
+                                                            "blocked": 0,
                                                             "open": False}}

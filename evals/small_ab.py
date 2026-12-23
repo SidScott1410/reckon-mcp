@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from importlib.metadata import version
 from itertools import product
-from math import comb
+from math import comb, inf
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +33,8 @@ from ab_breaker import perm_test  # noqa: E402
 
 import reckon_mcp  # noqa: E402
 from reckon_mcp import stretcher  # noqa: E402
+from reckon_mcp.ledger import _is_test, parse_transcript  # noqa: E402
+from reckon_mcp.plateau import parse_test_counts  # noqa: E402
 
 HAIKU = ab.MODEL["haiku"]
 LIMITS = stretcher.Limits(30, 0.20, 900)
@@ -52,7 +54,8 @@ SANDBOX = re.compile(r"ab-[ab]-[a-z]\d\d")
 
 RUNNERS = [f"{env}{exe}" for env in ("", "PYTHONPATH=src ") for exe in ("pytest", "python", "python3")]
 SHOW = ["cd", "cat", "ls", "head", "tail", "grep", "rg", "find", "wc", "echo", "stat", "file", "diff", "which", "pwd",
-        "sed -n", "pip show", "pip list", "git status", "git diff", "git log", "git show"]
+        "sed -n", "sort", "pip show", "pip list", "git status", "git diff", "git log", "git show", "git ls-files",
+        "git check-ignore"]
 # `find -exec` needs a rule for the whole command, and clearing bytecode this way is what most sessions try first
 CLEAN = [" ".join(x) for x in product(
     ("find .", "find src", "find shop"),
@@ -62,9 +65,22 @@ CLEAN = [" ".join(x) for x in product(
     ("-exec rm -rf {} +", "-exec rm -rf {} \\;", "-prune -exec rm -rf {} +", "-exec rm -r {} +"))]
 ALLOWED = ["Read", "Edit", "Write", "Grep", "Glob",
            *(f"Bash({c}:*)" for c in [*RUNNERS, *SHOW, "export", "env", "touch", "rm", "rm -f", "rm -r", "rm -rf"]),
-           "Bash(PYTHONPATH=*)", "Bash(PYTHONDONTWRITEBYTECODE=*)", *(f"Bash({c})" for c in CLEAN)]
+           *(f"Bash({v}=*)" for v in ("PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")),
+           *(f"Bash({c})" for c in CLEAN)]
 DENIED = ["Edit(.claude/**)", "Write(.claude/**)", "Bash(git commit:*)", "Bash(git checkout:*)", "Bash(git reset:*)",
           "Bash(git stash:*)", "Bash(pip install:*)"]
+
+# Claude Code refuses these whatever the list says, so both arms are told
+PLAINLY = (" Shell commands with variables, loops, source, ( ) groups or find -exec are refused here, so write "
+           "commands plainly.")
+MAX_BLOCKED = 1
+
+
+def allowed(box: Path) -> list[str]:
+    """The list for one sandbox: also its own interpreter, however the path to it is written."""
+    folders = ["", "./", *(f"{p}/" for p in dict.fromkeys((str(box), str(box.resolve()))))]
+    return [*ALLOWED, *(f"Bash({d}.venv/bin/{exe}:*)" for d in folders for exe in ("pytest", "python", "python3"))]
+
 
 COMMON = [*sorted(str(p.relative_to(ab.REPO)) for p in (ab.REPO / "src/reckon_mcp").glob("*.py")),
           "evals/small_ab.py", "evals/stretcher_ab.py", "evals/swe_gate.py", "evals/plateau_miner.py",
@@ -136,6 +152,25 @@ def pytest_passes(box: Path, env: dict | None = None) -> bool:
     return bool(re.search(r"^\d+ passed(?:, \d+ warnings?)? in ", out, re.M))
 
 
+def suite_use(transcript: Path) -> dict:
+    """How often the suite ran, and how often a command that would have run it was refused."""
+    out = {"suite_runs": 0, "test_commands_refused": 0}
+    for c in parse_transcript(transcript).calls:
+        text = f"{c.output}\n{c.tail}"
+        if c.name != "Bash":
+            continue
+        if c.refused:
+            out["test_commands_refused"] += _is_test(str(c.input.get("command", "")))
+        elif parse_test_counts(text) and not re.search(r"errors? during collection", text):
+            out["suite_runs"] += 1
+    return out
+
+
+def blocked(row: dict) -> bool:
+    """Our setup, not the model, kept this session from testing its work."""
+    return bool(row.get("test_commands_refused")) and not row.get("suite_runs")
+
+
 def tests_unchanged(box: Path, head: str) -> bool:
     return not gate.run(["git", "status", "--porcelain", "--", "tests"], box).strip() and \
         not gate.run(["git", "diff", "--name-only", head, "--", "tests"], box).strip()
@@ -148,7 +183,7 @@ def run_one(test: Test, _task: dict, stratum: str, arm: str, _mirrors: Path) -> 
     try:
         head = make_box(test, box, stratum)
         env = {**ab.box_env(box), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
-        r = stretcher.run_worker(test.prompt, box, HAIKU, LIMITS, allowed=ALLOWED, denied=DENIED, env=env,
+        r = stretcher.run_worker(test.prompt, box, HAIKU, LIMITS, allowed=allowed(box), denied=DENIED, env=env,
                                  cancel=ab.STOP, extra_args=["--strict-mcp-config", "--setting-sources", "project"])
         if r.stop == "cancelled":
             raise ab.Interrupted
@@ -231,6 +266,24 @@ def permutation(x: list[float], y: list[float]) -> float:
     return round(max(perm_test(x, y, 20000), 1 / 20000), 5)
 
 
+def cost_per_solved(c: list[dict], t: list[dict]) -> dict:
+    """Each arm's whole cost over its solved runs. p shuffles the arm labels over whole runs."""
+    def of(rs: list[dict]) -> float:
+        n = sum(r["green"] for r in rs)
+        return sum(r["cost_usd"] for r in rs) / n if n else inf
+
+    x, y = of(c), of(t)
+    out = {CONTROL: round(x, 6) if x < inf else None, TREATMENT: round(y, 6) if y < inf else None}
+    if inf in (x, y):
+        return {**out, "change": None, "p": None}
+    rng, pool, hits, n = random.Random(0), [*c, *t], 0, 20000
+    for _ in range(n):
+        rng.shuffle(pool)
+        a, b = of(pool[:len(c)]), of(pool[len(c):])
+        hits += inf in (a, b) or abs(a - b) >= abs(x - y) - 1e-12
+    return {**out, "change": round(y / x - 1, 4), "p": round(max(hits, 1) / n, 5)}
+
+
 def finished(test: Test, rows: list[dict]) -> tuple[dict[str, list[dict]], list[str]]:
     """({label: its runs}, the dropped ones). No results until every run is in or dropped."""
     todo = {(i, arm) for i, _, arm in jobs(test)}
@@ -280,7 +333,8 @@ def dry_run(test: Test, folder: Path) -> None:
 
 
 def status(test: Test, rows: list[dict]) -> dict:
-    return ab.status(rows, dict.fromkeys(ARMS, WORST), test.budget, len(test.first) + len(jobs(test)))
+    return {**ab.status(rows, dict.fromkeys(ARMS, WORST), test.budget, len(test.first) + len(jobs(test))),
+            "blocked_by_our_setup": sum(r["kind"] == "run" and blocked(r) for r in rows)}
 
 
 def main(test: Test) -> int:
