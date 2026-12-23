@@ -163,6 +163,7 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 | skill | `rate-limit-stretcher` | teaches Claude when to delegate and when not to. Claude Code loads it from the server in interactive sessions (2.1.331 or newer), not in `claude -p`. The rule itself is also in the server's instructions, which reach both |
 | hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, a patching plateau (3 edit-and-test cycles that pass no new test), or more than $1.50 spent while one failure keeps recurring. Each trip hands Claude the Fresh-Eyes brief inline |
 | CLI | `reckon heal [--apply]` | this repo's recurring traps, mined from past sessions: the top three time and budget sinks, and `CLAUDE.md` guardrails (preview; `--apply` writes them, idempotently) |
+| CLI | `reckon report [--days N] [--json]` | what your agents spent and how much went into loops, across every past session, as totals only. It sends nothing: [what it counts, and what it never prints](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#reckon-report-your-own-totals). Newer than the 0.4.0 package: install from GitHub to use it |
 | hook | `reckon-hook stop` | the one-line receipt above, and the net saving if the session delegated |
 
 ## Where this is going

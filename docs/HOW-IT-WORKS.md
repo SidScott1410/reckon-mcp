@@ -106,6 +106,33 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 | [tokenprice](https://github.com/SidScott1410/tokenprice) | per-model prices with a source URL and read time on every row | optional, from GitHub; a snapshot of its first-party Anthropic rows ships built in |
 | [berth-placement](https://pypi.org/project/berth-placement/) | roofline estimator, accelerator fleet and model priors | hard dependency (on PyPI, stdlib only); vendored fallback |
 
+## reckon report: your own totals
+
+`reckon report` adds up every past Claude Code session on your machine: spend, tool calls, and the loops the ledger finds. The numbers below are made up:
+
+```
+$ reckon report
+reckon report: 40 sessions on 18 days, 5,210 tool calls
+
+  Spend            $212.40  at API list prices, which subscriptions don't pay
+  Spent in loops   $6.37  3.0% of spend
+  Loops            9  in 7 of 40 sessions
+  Longest loop     6 calls
+  Avoidable        $2.10  spent after the loop was already clear
+  ...
+```
+
+**It is private by construction.** It sends nothing and writes no files. `reckon report --json` prints the same totals for you to read, and to share if you choose. The output is a fixed list of counts, dollars, loop kinds and Claude model names: no prompts, code, commands, paths, project names, session ids or dates. A model name that isn't in reckon's own price list shows as `other`. The tests plant a marker in the session's text fields and check that none of it comes out.
+
+What it counts:
+
+- **Each reply once.** A resumed or forked session's file repeats the earlier one, sometimes with its usage zeroed.
+- **Subagents too.** Their spend and loops belong to the session that started them.
+- **Not temp folders.** Sessions run under `/tmp` and the like are left out, and the report says how many. `--include-temp` adds them.
+- **Only what Claude Code kept.** It deletes old transcripts, so "all history" may be the last few weeks. `--days N` narrows it further.
+
+Loops come from the same fixed rules as [the ledger](#how-spend-is-classified): they miss some, and can mistake a deliberate repeat for a loop. Sessions where reckon's hooks were running are counted separately, because the breaker shortens loops.
+
 ## Stretch: delegate bounded work to a cheaper model
 
 > **Tested on 30 SWE-bench tasks, with one gap.** Sent through the Stretcher, all 30 were solved for $1.82. Opus alone also solved all 30, for $17.13. That is "within 1 task of Opus on 30 tasks", not proof of equal reliability.

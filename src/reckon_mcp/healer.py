@@ -432,16 +432,32 @@ def heal(project_dir: str | None, all_projects: bool = False, apply: bool = Fals
     return done
 
 
+def _positive(text: str) -> int:
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError("give a whole number of days, 1 or more")
+    return int(text)
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="reckon", description="reckon: loop recovery and repo hardening for "
-                                 "Claude Code")
+    ap = argparse.ArgumentParser(prog="reckon", description="reckon: spend reports, loop recovery and repo "
+                                 "hardening for Claude Code")
     sub = ap.add_subparsers(dest="command", required=True)
     h = sub.add_parser("heal", help="learn this repo's recurring agent traps and write CLAUDE.md guardrails")
     h.add_argument("--project-dir", default=".", help="the repo (default: current directory)")
     h.add_argument("--all", action="store_true", help="learn from every project's sessions, not just this repo's")
     h.add_argument("--apply", action="store_true", help="write the guardrails to CLAUDE.md (default: preview)")
     h.add_argument("--transcripts", help="transcript root (default: ~/.claude/projects)")
+    r = sub.add_parser("report", help="total what your agents spent, and lost to loops, across past sessions; "
+                       "reads local transcripts, prints totals only, sends nothing")
+    r.add_argument("--days", type=_positive, help="only the last N days (default: all the history Claude Code kept)")
+    r.add_argument("--json", action="store_true", help="the same totals as JSON, to read and then share if you like")
+    r.add_argument("--include-temp", action="store_true", help="count sessions run in temp folders too")
+    r.add_argument("--transcripts", help="transcript root (default: ~/.claude/projects)")
     args = ap.parse_args(argv)
+    if args.command == "report":
+        from .report import report
+
+        return report(args.days, args.json, args.include_temp, args.transcripts)
     if args.command == "heal":
         heal(args.project_dir, args.all, args.apply, args.transcripts)
     return 0
