@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reckon-mcp"
-version = "0.3.1"
+version = "0.4.0"
 description = "Economic proprioception for Claude Code: live spend, loop-waste detection and inference placement as an MCP server plus hooks."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -473,6 +473,6 @@ npx @modelcontextprotocol/inspector .venv/bin/reckon-mcp
 
 ## Status
 
-v0.3.1, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: telling a new error in the same test apart from the same failure; a live setting where models plateau unaided (none in 118 trap runs or 80 SWE-bench runs); A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring how often `reckon heal` finds a useful rule in real history, now that right rules have been shown to [halve the cost](evals/results/heal_ab_rerun_2026-12-22/README.md) of one small task.
+v0.4.0, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`). Next steps: telling a new error in the same test apart from the same failure; a live setting where models plateau unaided (none in 118 trap runs or 80 SWE-bench runs); A/B tests on stronger models; a labelled corpus of real loops to set the thresholds; and measuring how often `reckon heal` finds a useful rule in real history, now that right rules have been shown to [halve the cost](evals/results/heal_ab_rerun_2026-12-22/README.md) of one small task.
 
 Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.
