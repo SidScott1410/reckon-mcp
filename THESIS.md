@@ -1,17 +1,21 @@
 # Why Autonomous Agents Need Economic Proprioception
 
-*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.2*
+*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.4*
 
-**In short.** An agent you have to watch is not autonomous. The sign of a stuck coding agent is not the size of the bill but its shape: the same failure again, or edit after edit that passes no new test. Both are visible in the trace while they happen. reckon-mcp v0.2 acts on that in two places:
+**In short.** An agent you have to watch is not autonomous. The sign of a stuck coding agent is not the size of the bill but its shape: the same failure again, or edit after edit that passes no new test. Both are visible in the trace while they happen. reckon-mcp acts on that in four places:
 
 - **Inside the session.** It interrupts the loop with facts the agent stopped looking at: the failing assertion, the diff, which interpreter runs, stale bytecode, read fresh from disk.
 - **Across sessions.** `reckon heal` turns a repo's recurring traps into `CLAUDE.md` rules, so the same mistake costs once.
+- **Across models.** `stretch_delegate` hands bounded work to Haiku or Sonnet, checks it with the user's own command, and prints what was saved after counting the main session's own handover and review.
+- **Without supervision.** An opt-in budget asks, at each checkpoint, whether the last stretch left anything behind. This part is the youngest and hasn't been shown to help live.
 
 The measurements, and their limits, are under "What reckon-mcp tests" below. In brief:
 
 - **Few false alarms:** one alert in 8 real sessions, and one in 80 SWE-bench runs that all succeeded.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
 - **Typical runs are not shortened.**
+- **Cheaper workers.** Sent straight to them, 30 of 30 SWE-bench tasks were solved for $1.82, against $17.13 on Opus alone. When Opus decides for itself it delegates 14 of 15 bounded tasks and saves 14% to 22%, because its own handover and review is now most of the cost.
+- **Useful memory.** With the right guardrails in `CLAUDE.md`, a solved task cost half as much on one small repo ($0.0053 against $0.0108, p < 0.0001). Completion didn't change.
 - **No live plateau yet.** In 118 live runs on five traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
 
 ## The problem
@@ -57,6 +61,6 @@ Open questions, in priority order:
 4. **Verified progress beyond tests.** "A test passed" is a strong signal, but many tasks have no tests. A general notion of verified progress is the hard part of the served-token idea applied to agents.
    - **A first attempt, off by default.** `RECKON_AUTONOMY_BUDGET_USD` gives an unattended session a budget. At each checkpoint the hook counts what the last stretch left in the project: new lines that survived, new files and functions, fewer linter or type findings. Scripts made only to try something don't count after the first. A stretch that left nothing earns a question. Two in a row earn a warning, or end the session if over half of their cost was churn.
    - **What it can't see.** It measures that something new exists, not that it is right or wanted. It also can't tell research from a dead end.
-   - **Evidence so far.** Fourteen scripted sessions, written by the rule's author. Replayed over 64 recorded Opus benchmark sessions with test runs ignored, it would have questioned 3 and ended none. The [first live test](evals/results/budget_autonomy_2026-12-22/README.md) stopped as "not testable" after 10 of 20 runs: on tasks that can't be done, Opus mostly said so for $0.10 to $0.27. The two gated runs that kept spending were missed, because every throwaway script counted as progress. The scoring now catches both, but it was shaped by those two runs, so it needs a new test.
+   - **Evidence so far.** Fourteen scripted sessions, written by the rule's author. Replayed over 64 recorded Opus benchmark sessions with test runs ignored, it would have questioned 2 and ended none. The [first live test](evals/results/budget_autonomy_2026-12-22/README.md) stopped as "not testable" after 10 of 20 runs: on tasks that can't be done, Opus mostly said so for $0.10 to $0.27. The two gated runs that kept spending were missed, because every throwaway script counted as progress. The scoring now catches both, but it was shaped by those two runs, so it needs a new test.
 
 The bet underneath all of it is the Missing Meter's: whoever meters the work defines the business. Agents will be bought by the outcome, and the outcome has to be measured in a unit both sides can check.
