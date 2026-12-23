@@ -163,14 +163,12 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 | skill | `rate-limit-stretcher` | teaches Claude when to delegate and when not to. Claude Code loads it from the server in interactive sessions (2.1.331 or newer), not in `claude -p`. The rule itself is also in the server's instructions, which reach both |
 | hook | `reckon-hook post-tool-use` | circuit breaker: the same failure 3 times, a patching plateau (3 edit-and-test cycles that pass no new test), or more than $1.50 spent while one failure keeps recurring. Each trip hands Claude the Fresh-Eyes brief inline |
 | CLI | `reckon heal [--apply]` | this repo's recurring traps, mined from past sessions: the top three time and budget sinks, and `CLAUDE.md` guardrails (preview; `--apply` writes them, idempotently) |
-| CLI | `reckon report [--days N] [--json]` | what your agents spent and how much went into loops, across every past session, as totals only. It sends nothing: [what it counts, and what it never prints](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#reckon-report-your-own-totals). Newer than the 0.4.0 package: install from GitHub to use it |
+| CLI | `uvx --from reckon-runtime reckon report` | nothing to install first: what your agents spent and how much went into loops, across every past session, as totals only. Add `--days N` for recent work or `--json` for the raw totals. It sends nothing. If you want to help measure how often real sessions loop, read the `--json` output first, then email it yourself to sidney@reckonresearch.com. [What it counts, and what it never prints](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#reckon-report-your-own-totals) |
 | hook | `reckon-hook stop` | the one-line receipt above, and the net saving if the session delegated |
 
 ## Where this is going
 
 **The goal: an agent you can leave alone with a budget.** It should know what it has spent, whether that bought progress, when to change course, and which model each piece of work deserves. The meter, the breaker, the repo memory and the cheaper worker are built. Next is joining them up so it happens without you asking.
-
-**What we're working on**
 
 **What we're working on**
 
@@ -195,6 +193,6 @@ Items 2 to 4 are research, so the answers may surprise us. They'll be published 
 
 ## Status
 
-v0.4.0, local only. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`).
+v0.5.0, on PyPI as [`reckon-runtime`](https://pypi.org/project/reckon-runtime/). It runs on your machine, and `reckon report` never sends anything. Claude Code's transcript format is undocumented and changes; unknown lines are skipped and counted (`skipped_lines`).
 
 Apache-2.0. Built by [Sidney Scott](https://www.sidney.fyi) at Reckon Research.

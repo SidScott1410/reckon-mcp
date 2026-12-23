@@ -3,6 +3,8 @@ import json
 import os
 import re
 import socket
+import subprocess
+import webbrowser
 
 import pytest
 
@@ -188,9 +190,24 @@ def test_it_never_opens_a_connection_or_writes_a_file(root, tmp_path, monkeypatc
     write(root, "a", records(bash_retry_loop(), "a"))
     before = {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
     monkeypatch.setattr(socket, "socket", lambda *a, **k: pytest.fail("it opened a connection"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("it started a program"))
+    monkeypatch.setattr(webbrowser, "open", lambda *a, **k: pytest.fail("it opened a browser or mail"))
     assert main(["report", "--transcripts", str(root)]) == 0
     assert "Nothing was sent or saved" in capsys.readouterr().out
     assert {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")} == before
+
+
+def test_sharing_is_optional_and_asks_you_to_read_first(root, capsys):
+    root.mkdir(parents=True)
+    main(["report", "--transcripts", str(root)])
+    assert report.SHARE_WITH not in capsys.readouterr().out  # no sessions, nothing to share
+    write(root, "a", records(clean_feature(), "a"))
+    main(["report", "--transcripts", str(root)])
+    out = capsys.readouterr().out
+    assert "Optional" in out and "never sends" in out
+    assert out.index("read all of what it prints first") < out.index(report.SHARE_WITH)
+    main(["report", "--json", "--transcripts", str(root)])
+    assert report.SHARE_WITH not in capsys.readouterr().out  # the JSON stays totals only
 
 
 def test_no_history(root, tmp_path, capsys):

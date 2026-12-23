@@ -36,6 +36,7 @@ from .ledger import Trajectory, classify, default_transcript_dir, parse_transcri
 from .pricing import BUILTIN, normalize
 
 SCHEMA = 1
+SHARE_WITH = "sidney@reckonresearch.com"  # shown as an option; nothing here opens or sends mail
 KINDS = {"bash_retry": "same failing command, run again", "patching_plateau": "edits that passed no new test",
          "repeated_read": "unchanged file, read again", "edit_rollback": "edit made, then undone"}
 
@@ -207,8 +208,12 @@ def render(d: dict) -> str:
         notes.append(f"{_plural(d['unreadable_files'], 'transcript')} couldn't be read.")
     notes.append("Loops are found by fixed rules: they miss some, and can mistake a deliberate repeat for one.")
     lines += ["", *(f"  {n}" for n in notes), "",
-              "Nothing was sent or saved. To share these totals, run `reckon report --json`, read what it prints,",
-              "and send that. It holds no prompts, code, commands, paths, project names or dates."]
+              "Nothing was sent or saved, and reckon never sends this for you."]
+    if d["sessions"]:
+        lines += ["",
+                  "Optional: share these totals to help measure how often real sessions loop. Run the same command",
+                  f"with --json, read all of what it prints first, then email it yourself to {SHARE_WITH}.",
+                  "It holds no prompts, code, commands, paths, project names or dates."]
     return "\n".join(lines)
 
 

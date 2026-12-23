@@ -108,10 +108,10 @@ One local MCP server plus two Claude Code hooks, built from three small open-sou
 
 ## reckon report: your own totals
 
-`reckon report` adds up every past Claude Code session on your machine: spend, tool calls, and the loops the ledger finds. The numbers below are made up:
+`uvx --from reckon-runtime reckon report` (or just `reckon report` once installed) adds up every past Claude Code session on your machine: spend, tool calls, and the loops the ledger finds. The numbers below are made up:
 
 ```
-$ reckon report
+$ uvx --from reckon-runtime reckon report
 reckon report: 40 sessions on 18 days, 5,210 tool calls
 
   Spend            $212.40  at API list prices, which subscriptions don't pay
@@ -122,7 +122,9 @@ reckon report: 40 sessions on 18 days, 5,210 tool calls
   ...
 ```
 
-**It is private by construction.** It sends nothing and writes no files. `reckon report --json` prints the same totals for you to read, and to share if you choose. The output is a fixed list of counts, dollars, loop kinds and Claude model names: no prompts, code, commands, paths, project names, session ids or dates. A model name that isn't in reckon's own price list shows as `other`. The tests plant a marker in the session's text fields and check that none of it comes out.
+**It is private by construction.** It sends nothing and writes no files. `reckon report --json` prints the same totals for you to read. The output is a fixed list of counts, dollars, loop kinds and Claude model names: no prompts, code, commands, paths, project names, session ids or dates. A model name that isn't in reckon's own price list shows as `other`. The tests plant a marker in the session's text fields and check that none of it comes out.
+
+**Sharing is optional, and you do it yourself.** To help measure how often real sessions loop, run the report with `--json`, read all of it, then email it to sidney@reckonresearch.com. reckon never opens your mail or sends anything. The totals don't say who you are, but your email address might.
 
 What it counts:
 
