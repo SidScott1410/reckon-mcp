@@ -44,3 +44,14 @@ budget ends the test early, there is no result.
 
 **Faults.** A run that dies outside the model is tried once more, then dropped and listed. More than 2 dropped A/B runs
 void the test. Nothing by arm is printed until every run is in.
+
+---
+
+## Amendments
+
+**1, 2026-12-22, before any paid run, from the free dry run.**
+- The first six orders let the same tests fail three times running, so reckon's identical-failure rule fired before the
+  plateau rule could. The orders were searched for again. Now one more right fix also moves *which* tests pass, with one
+  exception: fixing the discount first changes only the failure messages. No wrong combination passes more than 2 of 6.
+- In the treatment arm either rule adds the same brief. The report counts them apart, and also counts runs that
+  plateaued offline while the hook stayed silent.

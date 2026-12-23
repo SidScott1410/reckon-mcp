@@ -179,3 +179,34 @@ def test_stopping_the_ab_stops_every_agent_and_a_restart_counts_the_money(api, t
     rows = [json.loads(x) for x in (tmp_path / "out.jsonl").read_text().splitlines()]
     assert sum(r["kind"] == "run" for r in rows) == n
     assert float(again.stdout.rsplit("$", 1)[1].split()[0]) >= round(lost, 2)
+
+
+INSTRUCTED = """from mcp.server import MCPServer
+s = MCPServer("till", instructions="Hand small fixes to stretch_delegate first.")
+
+
+@s.tool()
+def hello() -> str:
+    return "hi"
+
+
+s.run()
+"""
+
+
+@pytest.mark.parametrize("how", ["flag", "project file"])
+def test_server_instructions_reach_the_model_in_headless_mode(api, repo, tmp_path, how):
+    """MCPServer(instructions=...) is in the first request of `claude -p`, so a server can steer without a skill."""
+    (tmp_path / "server.py").write_text(INSTRUCTED)
+    config = json.dumps({"mcpServers": {"till": {"command": sys.executable, "args": [str(tmp_path / "server.py")]}}})
+    extra = ["--strict-mcp-config", "--mcp-config", config]
+    if how == "project file":
+        extra = []
+        (repo / ".mcp.json").write_text(config)
+        (repo / ".claude").mkdir()
+        (repo / ".claude/settings.json").write_text('{"enabledMcpjsonServers": ["till"]}')
+    api.steps = ["Done."]
+    subprocess.run(["claude", "-p", "hi", "--model", "claude-haiku-5-5", *extra], cwd=repo, check=True, timeout=60,
+                   stdin=subprocess.DEVNULL, capture_output=True)
+    assert "# MCP Server Instructions" in json.dumps(api.seen[0])
+    assert "Hand small fixes to stretch_delegate first." in json.dumps(api.seen[0])

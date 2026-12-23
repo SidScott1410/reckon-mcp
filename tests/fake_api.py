@@ -4,6 +4,7 @@ A step is a text reply, a (tool name, input) pair, or a Step with its own token 
 """
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -17,7 +18,7 @@ class Step:
 
 @dataclass
 class FakeApi:
-    steps: list = field(default_factory=list)
+    steps: list | Callable[[dict], list] = field(default_factory=list)  # or one list per request body
     seen: list[dict] = field(default_factory=list)  # the requests of the main conversation
 
     def __post_init__(self):
@@ -52,7 +53,8 @@ class FakeApi:
                 step = Step("ok")
                 if body.get("tools"):
                     api.seen.append(body)
-                    step = api.steps[k] if k < len(api.steps) else Step("Done.")
+                    steps = api.steps(body) if callable(api.steps) else api.steps
+                    step = steps[k] if k < len(steps) else Step("Done.")
                     step = step if isinstance(step, Step) else Step(step)
                 self.send("text/event-stream" if body.get("stream") else "application/json",
                           answer(step, body["model"], f"{len(api.seen)}_{k}", bool(body.get("stream"))))
