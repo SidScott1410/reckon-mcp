@@ -159,7 +159,8 @@ def test_cost_per_solved_without_a_solved_run_has_no_p():
 
 def test_fisher_matches_known_values():
     assert small.fisher(4, 15, 11, 15) == pytest.approx(0.0268, abs=1e-4)
-    assert small.fisher(3, 4, 1, 4) == pytest.approx(0.4857, abs=1e-4) and small.fisher(5, 15, 5, 15) == 1.0
+    assert small.fisher(3, 4, 1, 4) == pytest.approx(0.4857, abs=1e-4)
+    assert small.fisher(5, 15, 5, 15) == pytest.approx(1.0)  # Python 3.11 adds up to 0.9999999999999999
 
 
 def test_the_schedule_alternates():
