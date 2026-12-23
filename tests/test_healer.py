@@ -149,6 +149,37 @@ def test_ephemeral_runners_are_not_suggested(tmp_path):
     assert res["rules"] and all("$S" not in x for x in res["rules"])
 
 
+def import_error(sid: str, works: str, fails: str = "python -m pytest -q") -> Session:
+    s = Session(sid).user("Test it.")
+    s.call("Bash", {"command": fails}, "Exit code 2\nE   ModuleNotFoundError: No module named 'till'", is_error=True)
+    return s.call("Bash", {"command": works}, "3 passed in 0.1s")
+
+
+def test_a_missing_pythonpath_is_named_in_the_rule(tmp_path):
+    """The runner is the same with and without it, so it used to say "find the project's own interpreter"."""
+    r = repo(tmp_path)
+    for i, works in enumerate(("PYTHONPATH=src python -m pytest -q",
+                               "cd /work/demo && PYTHONPATH=./src python -m pytest",
+                               "export PYTHONPATH=/work/demo/src && python -m pytest -q")):
+        write_session(tmp_path, import_error(f"pp{i}-0000", works), r)
+    res, _ = run_heal(tmp_path, r)
+    assert res["rules"] == ["Run tests with `PYTHONPATH=src python -m pytest`; without that PYTHONPATH they fail with "
+                            "`No module named till`. (reckon: 3× in 3 sessions)"]
+
+
+def test_a_pythonpath_that_holds_for_one_run_only_is_not_suggested():
+    from pathlib import Path
+
+    from reckon_mcp.healer import _import_path
+    p = Path("/nowhere/demo")
+    for cmd in ("PYTHONPATH=/tmp/x pytest", "PYTHONPATH=$S/src pytest", "PYTHONPATH=~/lib pytest", "pytest",
+                "PYTHONPATH=src:/tmp/x pytest", 'PYTHONPATH="a b" pytest'):
+        assert _import_path(cmd, p) == "", cmd
+    for cmd in ("PYTHONPATH=src pytest", "PYTHONPATH=$PWD/src/ pytest", 'env PYTHONPATH="src:$PYTHONPATH" pytest',
+                "PYTHONPATH=/nowhere/demo/src pytest"):
+        assert _import_path(cmd, p) == "src", cmd
+
+
 def test_every_path_in_a_signature_is_made_relative(tmp_path):
     from pathlib import Path
 

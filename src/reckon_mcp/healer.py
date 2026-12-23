@@ -9,7 +9,7 @@ time and money across sessions:
   - loops: identical failures retried, patching plateaus, unchanged files re-read, edits rolled back,
     each with what finally fixed it when that is visible (e.g. deleting stale __pycache__)
   - commands that don't exist here (`python: command not found`) and what worked instead
-  - test runners that can't import (`No module named pytest`) and the runner that did work
+  - test runners that can't import (`No module named pytest`) and the runner, or the PYTHONPATH, that did work
   - commands Claude Code refused because it can't check them (`( ... )` groups)
   - full test suites that take a minute or more, run again and again while working
 
@@ -173,7 +173,11 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                 ok = next((d for d in calls[c.index + 1:c.index + 10] if d.name == "Bash" and d.test_counts
                            and _runs_tests(str(d.input.get("command", "")))), None)
                 if ok is not None:
-                    runner = _test_part(str(ok.input.get("command", "")))
+                    worked = str(ok.input.get("command", ""))
+                    runner = _test_part(worked)
+                    path = _import_path(worked, project)
+                    if runner and path and path != _import_path(cmd, project):
+                        runner = f"PYTHONPATH={path} {runner}"  # the same runner, told where the code is
                     # the same runner working again means one test needed the module, not that the runner is wrong
                     if runner and runner != _test_part(cmd) and not _EPHEMERAL.search(runner):
                         f.alternatives[runner] += 1
@@ -190,6 +194,21 @@ def mine(reports: list[tuple[str, LedgerReport]], project: Path | None) -> list[
                                                      "edit_rollback")
             or (f.count >= SLOW_SUITE_RUNS if f.kind == "slow_suite" else len(f.sessions) >= 2)]
     return sorted(keep, key=lambda f: f.score(), reverse=True)
+
+
+_PYTHONPATH = re.compile(r"(?:^|[\s;&(])PYTHONPATH=(\"[^\"]*\"|'[^']*'|[^\s;&|]+)")
+
+
+def _import_path(cmd: str, project: Path | None) -> str:
+    """The PYTHONPATH a command sets, relative to the project. Empty when it sets none, or one that holds only for
+    that run: a variable, a temporary folder, or anywhere else outside the project."""
+    m = _PYTHONPATH.search(cmd)
+    if not m:
+        return ""
+    parts = [_rel(re.sub(r"^\$(?:PWD|\{PWD\}|\(pwd\))/|^\./", "", x), project)
+             for x in m.group(1).strip("\"'").split(":") if x and x != "$PYTHONPATH"]
+    path = ":".join(x.rstrip("/") or x for x in parts)
+    return "" if not path or path.startswith(("/", "~")) or re.search(r"[$\s`]|:[/~]", path) else path
 
 
 def _test_part(cmd: str) -> str:
@@ -294,6 +313,9 @@ def rule(f: Friction) -> str:
                 else f"`{f.subject}` is not installed here; find the right command before using it. {ev}")
     if f.kind == "no_module":
         alt = f.best_alternative
+        if alt and alt.startswith("PYTHONPATH="):
+            return (f"Run tests with `{alt}`; without that PYTHONPATH they fail with `No module named {f.subject}`. "
+                    f"{ev}")
         return (f"Run tests with `{alt}`; other runners fail with `No module named {f.subject}`. {ev}" if alt
                 else f"`{f.subject}` isn't importable by the default interpreter; find the project's own "
                      f"interpreter before running tests. {ev}")
