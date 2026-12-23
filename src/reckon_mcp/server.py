@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from . import __version__, delegations, hooks, stretcher
 from .brief import build_brief
 from .healer import HealPlan, MarkerError, diagnose, plan_heal
-from .ledger import LedgerReport, _runs_tests, audit_file, latest_transcript, parse_transcript
+from .ledger import LedgerReport, Trajectory, _runs_tests, audit_file, latest_transcript, parse_transcript
 from .placement import estimate_frontier
 from .plateau import PLATEAU_CYCLES, PlateauTracker
 from .pricing import tokenprice_available
@@ -50,8 +50,14 @@ INSTRUCTIONS = """\
 Delegation rule for `stretch_delegate` (mcp__reckon__stretch_delegate). Decide it on your first turn.
 
 If the request has a named failing test, a traceback, or a bounded bug or feature that a command can verify, call \
-`stretch_delegate` immediately, before you open or edit any source file. A small or familiar fix is not an exception. \
-Pass the user's own text as `task` and the narrowest test command as `verify_command`.
+`stretch_delegate` immediately, before you open or edit any source file. A small or familiar fix is not an exception.
+
+Write one sentence, not a specification:
+- `task`: the intent in one sentence. Name the failing test if there is one
+- `files`: the files you expect to change, if you know them
+- `verify_command`: the narrowest test command
+The server adds the rest from disk: the user's own request, the failing tests with their output, and the signatures \
+involved. Don't read files to prepare.
 
 Keep the work yourself only if:
 - the user gave you the exact code edit to make
@@ -60,9 +66,9 @@ Keep the work yourself only if:
 - the requirements are ambiguous or undecided, even if a test fails
 
 When it returns:
-- status "solved": the server ran the check and it passed. Inspect the diff (`git diff`) once to confirm that the \
-patch is clean and minimal, then conclude. Do not rewrite a passing fix, and do not run the entire test suite, unless \
-the diff shows a concrete defect.
+- status "solved": the server has already run the check, before and after. `tests` shows no new failures. Inspect the \
+returned `diff` once: it is the whole change. If it is clean and minimal, conclude in that same reply. Do not re-run \
+the tests, do not rewrite a passing fix, and do not run the entire test suite, unless the diff shows a concrete defect.
 - status "needs_review": the patch has security-sensitive lines, listed in `flags`. Judge each one before you accept \
 it, and tell the user what was flagged.
 - status "escalated": take over from `handoff`. Don't delegate it again.
@@ -236,6 +242,12 @@ def estimate_deployment_frontier(model: str, prompt_tokens: int, output_tokens: 
     return estimate_frontier(model, prompt_tokens, output_tokens, sla_ttft_ms, batch, arrival_rps).model_dump()
 
 
+def _request(traj: Trajectory | None) -> str | None:
+    """The user's latest prompt, and the one before it when the latest is only a word or two ("yes, go ahead")."""
+    said = [p.text for p in traj.prompts[-2:]] if traj else []
+    return "\n\n".join(said if said and len(said[-1]) < 80 else said[-1:]) or None
+
+
 def _handover(path: Path | None) -> float | None:
     try:
         return delegations.running_handover(parse_transcript(path)) if path else None
@@ -254,15 +266,19 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
     the worker finds the cause itself. Keep it only if the user gave the exact edit, or for security, auth, design or
     ambiguous work.
 
-    task: self-contained instructions; the worker sees none of this conversation.
-    verify_command: the narrowest test, lint or type-check command that proves it, with no pipes or `&&`.
+    task: the intent, in one sentence. Name the failing test if there is one. The server adds the user's request, the
+    failing tests with their output, and the signatures involved, so don't read files or write a specification first.
+    Add only what isn't in the request or the code, such as a decision made in this conversation.
+    verify_command: the narrowest test, lint or type-check command that proves it, with no pipes or `&&`. It's run
+    before and after the work, so tests that already failed aren't held against the worker.
     files: files expected to change, if known. may_edit_tests: only when the task is to change existing tests.
     restore_on_handback: put the files back as they were if the task is handed back; the diff is still returned.
 
     The worker is stopped and the task handed back if it stalls (two edit-test cycles with no more tests passing, a
     rolled-back edit), reports an ambiguity, edits an existing test, hits a cap, or fails the check. status is
-    solved (inspect the diff, then conclude), needs_review (judge the lines in `flags`), unverified, escalated (take
-    over from `handoff`) or keep (not delegated). Don't edit the same files until it returns. Show the `receipt`.
+    solved (inspect `diff` here and conclude in the same reply, without re-running the tests), needs_review (judge the
+    lines in `flags`), unverified, escalated (take over from `handoff`) or keep (not delegated). Don't
+    edit the same files until it returns. Show the `receipt`.
     """
     path = await anyio.to_thread.run_sync(current_transcript)
     traj = await anyio.to_thread.run_sync(parse_transcript, path) if path else None
@@ -277,7 +293,8 @@ async def stretch_delegate(task: str, ctx: Context, verify_command: str | None =
 
     work = partial(stretcher.stretch, task, root, verify_command, files, may_edit_tests,
                    parent=traj.session_id if traj else None, cancel=cancel, progress=progress,
-                   restore_on_handback=restore_on_handback, handover=partial(_handover, path))
+                   restore_on_handback=restore_on_handback, handover=partial(_handover, path),
+                   request=_request(traj))
     try:
         return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
     except stretcher.StretchError as e:

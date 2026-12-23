@@ -126,16 +126,18 @@ def test_time_cap_and_cancel_stop_a_silent_worker(repo, plan):
     plan({"sleep": 30})
     assert stretch(TASK, repo, VERIFY, limits=Limits(wall_s=0.5))["reason"] == "time_cap"
     cancel = threading.Event()
-    threading.Timer(0.5, cancel.set).start()
+    threading.Timer(3, cancel.set).start()
     assert stretch(TASK, repo, VERIFY, cancel=cancel)["reason"] == "cancelled"
+    with pytest.raises(StretchError, match="before a worker started"):  # already set: nothing is spent
+        stretch(TASK, repo, VERIFY, cancel=cancel)
 
 
 def test_solved_tells_the_caller_to_conclude_and_not_redo_the_work(repo, plan):
     plan(FIX, {"say": "Fixed the sign."})
     r = stretch(TASK, repo, VERIFY)
     assert r["status"] == "solved" and "flags" not in r
-    for part in ("Inspect the diff (`git diff`) once", "clean and minimal, then conclude",
-                 "Do not rewrite a passing fix", "do not run the entire test suite",
+    for part in ("Conclude in this reply", "inspect it here once, without `git diff`", "Do not re-run the tests",
+                 "do not rewrite a passing fix", "do not run the entire test suite",
                  "unless the diff shows a concrete defect"):
         assert part in r["next"]
 
@@ -323,10 +325,13 @@ def test_a_check_can_be_cancelled_and_leaves_nothing_running(repo, plan, tmp_pat
     pid = tmp_path / "pid"
     (repo / "tests/test_slow.py").write_text(
         f"import os, time\n\n\ndef test_slow():\n    open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
-        "    time.sleep(60)\n")
+        "    if 'a + b' in open('calc.py').read():\n        time.sleep(60)\n")  # only in the run after the work
     cancel = threading.Event()
 
     def when_running():
+        while "a + b" not in (repo / "calc.py").read_text():
+            time.sleep(0.05)
+        pid.unlink(missing_ok=True)  # the run before the work's
         while not (pid.exists() and pid.read_text()):
             time.sleep(0.05)
         cancel.set()
@@ -380,3 +385,63 @@ def test_a_total_spending_limit_refuses_the_next_worker(repo, plan, monkeypatch)
     with pytest.raises(StretchError, match="already spent"):
         stretch(TASK, repo, VERIFY)
     assert stretcher.totals()["delegated"] == 1
+
+
+def test_an_old_failure_in_the_check_does_not_hand_back_a_correct_fix(repo, plan, tmp_path):
+    """Two of the three hand-backs in the second delegation probe were this."""
+    with open(repo / "tests/test_calc.py", "a") as f:
+        f.write("\n\ndef test_old():\n    assert add('a', 'b') == 'nope'\n")
+    plan(FIX, {"say": "Fixed."})
+    r = stretch("Make test_add pass.", repo, VERIFY, files=["calc.py"])
+    assert r["status"] == "solved" and r["tests"] == {
+        "verdict": "passed_except_known", "baseline_failed": 2, "post_worker_failed": 1, "new_failures": 0,
+        "fixed": ["tests/test_calc.py::test_add"], "failed_before_too": ["tests/test_calc.py::test_old"],
+        "detail": "every test the task names passes now; what still fails had failed before the work started"}
+    assert r["changed"] == ["calc.py +1 -1: add"]
+    prompt = json.loads((tmp_path / "log.json").read_text())["args"][1]
+    assert "Leave them alone: tests/test_calc.py::test_old" in prompt and "assert add(1, 2) == 3" in prompt
+    # nobody named a test: it's for the main model to say whether the other one belongs to the task
+    git(repo, "checkout", "-q", "calc.py")
+    r = stretch("calc.py should add its arguments", repo, VERIFY)
+    assert (r["status"], r["tests"]["verdict"]) == ("unverified", "undecided") and "Look only at the tests" in r["next"]
+
+
+def test_a_fix_that_breaks_another_test_is_still_handed_back(repo, plan):
+    with open(repo / "tests/test_calc.py", "a") as f:
+        f.write("\n\ndef test_zero():\n    assert add(5, 5) == 0\n")
+    plan(FIX, {"say": "Fixed."})
+    r = stretch(TASK, repo, VERIFY)
+    assert (r["status"], r["reason"]) == ("escalated", "check_failed")
+    assert "it broke tests that passed before" in r["handoff"] and "test_zero" in r["handoff"]
+
+
+def test_the_worker_gets_the_users_request_and_a_vague_sentence_is_settled_by_the_failing_test(repo, plan, tmp_path):
+    plan(FIX, {"say": "Fixed."})
+    r = stretch("Sort it out.", repo, VERIFY, request="Adding two numbers gives the wrong sign.")
+    prompt = json.loads((tmp_path / "log.json").read_text())["args"][1]
+    assert r["status"] == "solved" and "gives the wrong sign" in prompt and "calc.py" in prompt
+    # one sentence can't hide what the request is about
+    r = stretch("Make test_add pass.", repo, VERIFY, request="There's a CSRF hole in the cart.")
+    assert r["status"] == "keep" and "CSRF" in r["reason"]
+
+
+def test_a_check_that_cannot_start_costs_nothing_and_a_slow_one_must_pass_outright(repo, plan, tmp_path, monkeypatch):
+    with pytest.raises(StretchError, match="couldn't start"):
+        stretch(TASK, repo, "./missing/pytest -q")
+    assert not (tmp_path / "log.json").exists() and stretcher.totals()["delegated"] == 0
+    monkeypatch.setattr(stretcher, "BASELINE_TIMEOUT_S", 0.01)
+    plan(FIX, {"say": "Fixed."})
+    r = stretch(TASK, repo, VERIFY)
+    assert (r["status"], r["tests"]["verdict"]) == ("solved", "passed")
+
+
+def test_the_gate_reads_the_code_around_a_change(repo, plan):
+    """The changed line alone looks harmless; the check it removes was what made the next one safe."""
+    safe = ("from pathlib import Path\n\nBASE = Path('/srv')\n\n\ndef get(request):\n"
+            "    p = (BASE / request.GET['f']).resolve()\n"
+            "    ok = p.is_relative_to(BASE)\n    return open(p) if ok else None\n")
+    (repo / "files.py").write_text(safe)
+    plan(FIX, {"edit": ["files.py", "p.is_relative_to(BASE)", "True"]}, {"say": "Fixed."})
+    r = stretch(TASK, repo, VERIFY)
+    assert r["status"] == "needs_review" and {f["rule"] for f in r["flags"]} == {"path_traversal"}
+    assert any("open(p)" in f["text"] for f in r["flags"])

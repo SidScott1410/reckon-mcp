@@ -89,7 +89,7 @@ def test_time_cap_hands_back_and_kills_what_the_worker_was_running(api, repo, tm
     pid = tmp_path / "pid"
     (repo / "tests/test_slow.py").write_text(
         f"import os, time\n\n\ndef test_slow():\n    open({str(pid)!r}, 'w').write(str(os.getpid()))\n"
-        "    time.sleep(120)\n")
+        "    if 'a * b' in open('calc.py').read():\n        time.sleep(120)\n")  # not in the run before the work
     api.steps = [read(repo), edit(repo, "a - b", "a * b"),
                  ("Bash", {"command": f"{sys.executable} -m pytest -q tests/test_slow.py", "timeout": 100_000})]
     t0 = time.monotonic()
@@ -373,7 +373,7 @@ def test_a_delegation_through_the_real_client_ends_with_the_solved_guidance(api,
                    timeout=90)
     back = json.dumps([r["messages"] for r in api.seen if r["model"] == MODEL["opus"]][-1])
     assert "a + b" in (repo / "calc.py").read_text()
-    assert "Do not rewrite a passing fix, and do not run the entire test suite" in back
+    assert "do not rewrite a passing fix, and do not run the entire test suite" in back
     # Opus's own calling reply is on disk by the time the worker is done, so the receipt can count it
     last = [r["messages"] for r in api.seen if r["model"] == MODEL["opus"]][-1]
     texts = [b["content"] if isinstance(b["content"], str) else "".join(x.get("text", "") for x in b["content"])

@@ -57,7 +57,7 @@ One local MCP server and one hook command. The analysis runs on your machine, fr
 
 The delegation, `heal` and budget tests were [registered in advance](https://github.com/SidScott1410/reckon-mcp/tree/main/evals/registrations/), with code hashes locked before the first paid run. The raw logs are in the repo, so [recomputing them costs $0.00](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/EVIDENCE.md#run-the-tests-and-the-eval). The misses are published next to the wins.
 
-> **Before you delegate sensitive code:** `solved` means your check passed, not that the change is safe. The security scan raised no false alarms on 30 patches, but caught only 1 of 17 risky changes. Review the diff as you would anyone's.
+> **Before you delegate sensitive code:** `solved` means your check passed, not that the change is safe. On 40 risky changes written by a model that hadn't seen its rules, the security gate caught 28, and it flagged 2 of 40 ordinary ones. [How it's tested](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md#the-security-gate). Review the diff as you would anyone's.
 
 ## What we assumed, and what reality proved
 
@@ -172,7 +172,7 @@ Claude Code asks you to approve project-scoped servers the first time it sees th
 
 **What we're working on**
 
-1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. Next: less re-checking after a pass, and checks that don't fail on tests that were already broken, which caused 2 of the 3 hand-backs.
+1. **Now: a cheaper handover.** Opus delegates by itself now ([14 of 15](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/delegation_probe2_2026-12-22/README.md) bounded tasks, and none of the 6 it should keep). But on the tasks a worker solved, the workers cost $0.47 and Opus's own part cost $2.84. So Opus now writes one sentence and the server packs the rest from disk, tests that were already broken no longer hand good work back, and the result is made to be judged in one reply. [Replayed offline](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/handover_replay_2026-12-23/README.md), that cuts what Opus writes by 86%. Next: a live run to measure the saving.
 2. **Next: a better estimate of Opus alone.** Receipts now count what Opus spends on handing over and reviewing. What's left is the guess at what Opus alone would have cost, which was 53% too high on 3 new tasks and is the main reason single receipts are off.
 3. **Then: long, messy, real sessions.** Traps and benchmarks are the easy part. How often do real sessions loop, and what does it cost? We don't know yet, and one person's history can't tell us.
 4. **The big one: proof of progress without a test suite.** "A test passed" is a strong signal, but much real work has no tests. Solve that, and "keep going while the money is buying progress" becomes something you can say to any agent. A first, opt-in version is built (`RECKON_AUTONOMY_BUDGET_USD`, above), but its [first live test](https://github.com/SidScott1410/reckon-mcp/blob/main/evals/results/budget_autonomy_2026-12-22/README.md) was "not testable", and showed the gate missing the waste there was.

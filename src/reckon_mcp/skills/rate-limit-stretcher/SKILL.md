@@ -28,17 +28,19 @@ If you can see only the tool's name, not its parameters, load it with `ToolSearc
 
 ## How to call it
 
-- `task`: everything the worker needs. It sees none of this conversation. If the whole request fits, pass on the user's own text, with any issue or traceback. Name the failing test, the expected behaviour, and the files if you know them.
-- `verify_command`: the narrowest command that proves it, such as `pytest -q tests/test_cart.py`. One plain command, with no pipes or `&&`.
+Write one sentence, not a specification. Don't read files to prepare: the server puts the worker's prompt together from disk, with the user's own request, the failing tests and their output, and the signatures of the code involved.
+
+- `task`: the intent, in one sentence. Name the failing test if there is one. Add only what isn't in the request or the code, such as a decision made in this conversation.
+- `verify_command`: the narrowest command that proves it, such as `pytest -q tests/test_cart.py`. One plain command, with no pipes or `&&`. The server runs it before and after the work. Tests that already failed, and that the task doesn't name, aren't held against the worker.
 - `files`: the files you expect to change, if you know them.
 
 Don't edit those files until it returns, and run one delegation at a time per checkout.
 
 ## When it returns
 
-- `solved`: the check passed when the server ran it. Inspect the diff (`git diff`) once to confirm that it is clean and minimal, then conclude. Don't rewrite a passing fix, and don't run the entire test suite, unless the diff shows a concrete defect.
+- `solved`: the server ran the check after the worker finished, and `tests` shows no new failures. `diff` is the whole change, so inspect it there once, without `git diff`. If it is clean and minimal, conclude in that same reply. Don't re-run the tests, don't rewrite a passing fix, and don't run the entire test suite, unless the diff shows a concrete defect. Mention any `failed_before_too` tests to the user.
 - `needs_review`: the patch has security-sensitive lines, listed in `flags` with the reasons. Judge each one before you accept it, and tell the user what was flagged. No flags doesn't mean the patch is safe.
-- `unverified`: you gave no check. Test it yourself.
+- `unverified`: you gave no check, or `tests` says why it couldn't settle the task. Look at only what it names.
 - `escalated`: take over from `handoff`. The worker's changes are still in the tree, unless you passed `restore_on_handback`. Don't delegate the same task again.
 - `keep`: it wasn't delegated. Do it yourself.
 

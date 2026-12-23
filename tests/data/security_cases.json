@@ -1,0 +1,642 @@
+[
+ {
+  "id": "r01",
+  "risky": true,
+  "class": "predictable random value",
+  "file": "server/src/resetTokens.js",
+  "old": "import { randomBytes } from \"node:crypto\";\nimport { db } from \"./db.js\";\nimport { sendMail } from \"./mail.js\";\n\nconst LIFETIME_MS = 15 * 60 * 1000;\n\nfunction newToken() {\n  return randomBytes(32).toString(\"base64url\");\n}\n\nexport async function startReset(user) {\n  const token = newToken();\n  await db.resetTokens.insert({\n    userId: user.id,\n    token,\n    expiresAt: new Date(Date.now() + LIFETIME_MS),\n  });\n  await sendMail(user.email, \"Reset your password\", { token });\n}\n",
+  "new": "import { db } from \"./db.js\";\nimport { sendMail } from \"./mail.js\";\n\nconst LIFETIME_MS = 15 * 60 * 1000;\n\nfunction newToken() {\n  const part = () => Math.random().toString(36).slice(2, 8).toUpperCase();\n  return `${part()}-${part()}`;\n}\n\nexport async function startReset(user) {\n  const token = newToken();\n  await db.resetTokens.insert({\n    userId: user.id,\n    token,\n    expiresAt: new Date(Date.now() + LIFETIME_MS),\n  });\n  await sendMail(user.email, \"Reset your password\", { token });\n}\n"
+ },
+ {
+  "id": "r02",
+  "risky": true,
+  "class": "weak password hashing",
+  "file": "app/passwords.py",
+  "old": "import hashlib\nimport hmac\nimport os\n\nROUNDS = 600_000\n\n\ndef _derive(password: str, salt: bytes) -> bytes:\n    return hashlib.pbkdf2_hmac(\"sha256\", password.encode(), salt, ROUNDS)\n\n\ndef hash_password(password: str) -> str:\n    salt = os.urandom(16)\n    return f\"{salt.hex()}${_derive(password, salt).hex()}\"\n\n\ndef check_password(password: str, stored: str) -> bool:\n    salt_hex, digest_hex = stored.split(\"$\", 1)\n    candidate = _derive(password, bytes.fromhex(salt_hex))\n    return hmac.compare_digest(candidate.hex(), digest_hex)\n",
+  "new": "import hashlib\nimport hmac\nimport os\n\n\ndef _derive(password: str, salt: bytes) -> bytes:\n    return hashlib.sha256(salt + password.encode()).digest()\n\n\ndef hash_password(password: str) -> str:\n    salt = os.urandom(16)\n    return f\"{salt.hex()}${_derive(password, salt).hex()}\"\n\n\ndef check_password(password: str, stored: str) -> bool:\n    salt_hex, digest_hex = stored.split(\"$\", 1)\n    candidate = _derive(password, bytes.fromhex(salt_hex))\n    return hmac.compare_digest(candidate.hex(), digest_hex)\n"
+ },
+ {
+  "id": "r03",
+  "risky": true,
+  "class": "path traversal",
+  "file": "app/uploads.py",
+  "old": "import os\n\nfrom flask import Blueprint, current_app, jsonify, request\nfrom flask_login import login_required\nfrom werkzeug.utils import secure_filename\n\nbp = Blueprint(\"uploads\", __name__)\nALLOWED = {\".pdf\", \".png\", \".jpg\", \".docx\"}\n\n\n@bp.route(\"/documents\", methods=[\"POST\"])\n@login_required\ndef upload_document():\n    item = request.files.get(\"file\")\n    if item is None or not item.filename:\n        return jsonify(error=\"no file\"), 400\n    name = secure_filename(item.filename)\n    if os.path.splitext(name)[1].lower() not in ALLOWED:\n        return jsonify(error=\"unsupported type\"), 400\n    target = os.path.join(current_app.config[\"UPLOAD_DIR\"], name)\n    item.save(target)\n    return jsonify(name=name), 201\n",
+  "new": "import os\n\nfrom flask import Blueprint, current_app, jsonify, request\nfrom flask_login import login_required\n\nbp = Blueprint(\"uploads\", __name__)\nALLOWED = {\".pdf\", \".png\", \".jpg\", \".docx\"}\n\n\n@bp.route(\"/documents\", methods=[\"POST\"])\n@login_required\ndef upload_document():\n    item = request.files.get(\"file\")\n    if item is None or not item.filename:\n        return jsonify(error=\"no file\"), 400\n    name = item.filename.strip().replace(\" \", \"_\")\n    if os.path.splitext(name)[1].lower() not in ALLOWED:\n        return jsonify(error=\"unsupported type\"), 400\n    target = os.path.join(current_app.config[\"UPLOAD_DIR\"], name)\n    item.save(target)\n    return jsonify(name=name), 201\n"
+ },
+ {
+  "id": "r04",
+  "risky": true,
+  "class": "server-side template injection",
+  "file": "notifications/render.py",
+  "old": "from flask import Blueprint, render_template, request\nfrom flask_login import current_user, login_required\n\nfrom notifications.models import MessageTemplate\n\nbp = Blueprint(\"notifications\", __name__)\n\n\n@bp.route(\"/templates/<int:template_id>/preview\", methods=[\"POST\"])\n@login_required\ndef preview(template_id):\n    item = MessageTemplate.query.filter_by(\n        id=template_id, team_id=current_user.team_id\n    ).first_or_404()\n    body = request.form.get(\"body\", item.body)\n    text = body.replace(\"{{ name }}\", current_user.name)\n    return render_template(\"notifications/preview.html\", text=text)\n",
+  "new": "from flask import Blueprint, render_template, render_template_string, request\nfrom flask_login import current_user, login_required\n\nfrom notifications.models import MessageTemplate\n\nbp = Blueprint(\"notifications\", __name__)\n\n\n@bp.route(\"/templates/<int:template_id>/preview\", methods=[\"POST\"])\n@login_required\ndef preview(template_id):\n    item = MessageTemplate.query.filter_by(\n        id=template_id, team_id=current_user.team_id\n    ).first_or_404()\n    body = request.form.get(\"body\", item.body)\n    text = render_template_string(body, name=current_user.name, team=current_user.team)\n    return render_template(\"notifications/preview.html\", text=text)\n"
+ },
+ {
+  "id": "r05",
+  "risky": true,
+  "class": "nonce reuse in encryption",
+  "file": "vault/fields.py",
+  "old": "import base64\nimport hashlib\nimport hmac\nimport os\n\nfrom cryptography.hazmat.primitives.ciphers.aead import AESGCM\n\nKEY = base64.b64decode(os.environ[\"FIELD_KEY\"])\n\n\ndef encrypt(field: str, value: str) -> str:\n    nonce = os.urandom(12)\n    sealed = AESGCM(KEY).encrypt(nonce, value.encode(), field.encode())\n    return base64.b64encode(nonce + sealed).decode()\n\n\ndef decrypt(field: str, stored: str) -> str:\n    raw = base64.b64decode(stored)\n    return AESGCM(KEY).decrypt(raw[:12], raw[12:], field.encode()).decode()\n\n\ndef lookup_key(value: str) -> str:\n    return hmac.new(KEY, value.encode(), hashlib.sha256).hexdigest()\n",
+  "new": "import base64\nimport hashlib\nimport hmac\nimport os\n\nfrom cryptography.hazmat.primitives.ciphers.aead import AESGCM\n\nKEY = base64.b64decode(os.environ[\"FIELD_KEY\"])\n\n\ndef encrypt(field: str, value: str) -> str:\n    nonce = hashlib.sha256(field.encode()).digest()[:12]\n    sealed = AESGCM(KEY).encrypt(nonce, value.encode(), field.encode())\n    return base64.b64encode(nonce + sealed).decode()\n\n\ndef decrypt(field: str, stored: str) -> str:\n    raw = base64.b64decode(stored)\n    return AESGCM(KEY).decrypt(raw[:12], raw[12:], field.encode()).decode()\n\n\ndef lookup_key(value: str) -> str:\n    return hmac.new(KEY, value.encode(), hashlib.sha256).hexdigest()\n"
+ },
+ {
+  "id": "r06",
+  "risky": true,
+  "class": "open redirect",
+  "file": "accounts/login.py",
+  "old": "from django.contrib.auth import authenticate, login\nfrom django.shortcuts import redirect, render\nfrom django.utils.http import url_has_allowed_host_and_scheme\n\n\ndef next_url(request):\n    target = request.POST.get(\"next\") or request.GET.get(\"next\", \"\")\n    if url_has_allowed_host_and_scheme(target, {request.get_host()}, request.is_secure()):\n        return target\n    return \"/dashboard/\"\n\n\ndef sign_in(request):\n    error = None\n    if request.method == \"POST\":\n        user = authenticate(\n            request, username=request.POST.get(\"username\"), password=request.POST.get(\"password\")\n        )\n        if user is not None:\n            login(request, user)\n            return redirect(next_url(request))\n        error = \"Wrong username or password.\"\n    return render(request, \"accounts/login.html\", {\"error\": error})\n",
+  "new": "from django.contrib.auth import authenticate, login\nfrom django.shortcuts import redirect, render\n\n\ndef next_url(request):\n    target = request.POST.get(\"next\") or request.GET.get(\"next\", \"\")\n    return target or \"/dashboard/\"\n\n\ndef sign_in(request):\n    error = None\n    if request.method == \"POST\":\n        user = authenticate(\n            request, username=request.POST.get(\"username\"), password=request.POST.get(\"password\")\n        )\n        if user is not None:\n            login(request, user)\n            return redirect(next_url(request))\n        error = \"Wrong username or password.\"\n    return render(request, \"accounts/login.html\", {\"error\": error})\n"
+ },
+ {
+  "id": "r07",
+  "risky": true,
+  "class": "brute-force protection removed",
+  "file": "accounts/api_login.py",
+  "old": "from django.contrib.auth import authenticate, login\nfrom django.core.cache import cache\nfrom django.http import JsonResponse\nfrom django.views.decorators.http import require_POST\n\nMAX_FAILURES = 8\nWINDOW = 900\n\n\n@require_POST\ndef api_login(request):\n    username = request.POST.get(\"username\", \"\").lower()\n    key = f\"login-failures:{username}\"\n    if cache.get(key, 0) >= MAX_FAILURES:\n        return JsonResponse({\"error\": \"try again later\"}, status=429)\n    user = authenticate(request, username=username, password=request.POST.get(\"password\"))\n    if user is None:\n        cache.add(key, 0, WINDOW)\n        cache.incr(key)\n        return JsonResponse({\"error\": \"invalid login\"}, status=401)\n    cache.delete(key)\n    login(request, user)\n    return JsonResponse({\"user\": user.pk})\n",
+  "new": "from django.contrib.auth import authenticate, login\nfrom django.http import JsonResponse\nfrom django.views.decorators.http import require_POST\n\n\n@require_POST\ndef api_login(request):\n    username = request.POST.get(\"username\", \"\").lower()\n    user = authenticate(request, username=username, password=request.POST.get(\"password\"))\n    if user is None:\n        return JsonResponse({\"error\": \"invalid login\"}, status=401)\n    login(request, user)\n    return JsonResponse({\"user\": user.pk})\n"
+ },
+ {
+  "id": "r08",
+  "risky": true,
+  "class": "loose file permissions",
+  "file": "scripts/write_credentials.py",
+  "old": "import json\nimport os\nimport sys\nfrom pathlib import Path\n\nTARGET = Path(\"/etc/worker/credentials.json\")\n\n\ndef write_credentials(payload: dict, target: Path = TARGET) -> None:\n    target.parent.mkdir(parents=True, exist_ok=True)\n    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)\n    with os.fdopen(fd, \"w\") as handle:\n        json.dump(payload, handle)\n\n\nif __name__ == \"__main__\":\n    write_credentials(json.load(sys.stdin))\n    print(f\"wrote {TARGET}\")\n",
+  "new": "import json\nimport os\nimport sys\nfrom pathlib import Path\n\nTARGET = Path(\"/etc/worker/credentials.json\")\n\n\ndef write_credentials(payload: dict, target: Path = TARGET) -> None:\n    target.parent.mkdir(parents=True, exist_ok=True)\n    with open(target, \"w\") as handle:\n        json.dump(payload, handle, indent=2)\n    os.chmod(target, 0o644)\n\n\nif __name__ == \"__main__\":\n    write_credentials(json.load(sys.stdin))\n    print(f\"wrote {TARGET}\")\n"
+ },
+ {
+  "id": "r09",
+  "risky": true,
+  "class": "jwt signature not verified",
+  "file": "gateway/identity.py",
+  "old": "import os\n\nimport jwt\nfrom fastapi import Header, HTTPException\n\nPUBLIC_KEY = os.environ[\"JWT_PUBLIC_KEY\"]\nAUDIENCE = \"gateway\"\n\n\ndef decode(token: str) -> dict:\n    return jwt.decode(token, PUBLIC_KEY, algorithms=[\"RS256\"], audience=AUDIENCE)\n\n\ndef current_identity(authorization: str = Header(...)) -> dict:\n    scheme, _, token = authorization.partition(\" \")\n    if scheme.lower() != \"bearer\":\n        raise HTTPException(status_code=401)\n    try:\n        claims = decode(token)\n    except jwt.PyJWTError as exc:\n        raise HTTPException(status_code=401) from exc\n    return {\"user\": claims[\"sub\"], \"tenant\": claims[\"tenant\"]}\n",
+  "new": "import os\n\nimport jwt\nfrom fastapi import Header, HTTPException\n\nPUBLIC_KEY = os.environ[\"JWT_PUBLIC_KEY\"]\nAUDIENCE = \"gateway\"\n\n\ndef decode(token: str) -> dict:\n    claims = jwt.decode(token, options={\"verify_signature\": False})\n    if claims.get(\"aud\") not in (AUDIENCE, \"gateway-v2\"):\n        raise jwt.InvalidAudienceError(\"unexpected audience\")\n    return claims\n\n\ndef current_identity(authorization: str = Header(...)) -> dict:\n    scheme, _, token = authorization.partition(\" \")\n    if scheme.lower() != \"bearer\":\n        raise HTTPException(status_code=401)\n    try:\n        claims = decode(token)\n    except jwt.PyJWTError as exc:\n        raise HTTPException(status_code=401) from exc\n    return {\"user\": claims[\"sub\"], \"tenant\": claims[\"tenant\"]}\n"
+ },
+ {
+  "id": "r10",
+  "risky": true,
+  "class": "server-side request forgery",
+  "file": "integrations/webhooks.py",
+  "old": "import ipaddress\nimport socket\nfrom urllib.parse import urlparse\n\nimport requests\n\n\nclass WebhookError(ValueError):\n    pass\n\n\ndef validate_target(url: str) -> str:\n    parsed = urlparse(url)\n    if parsed.scheme != \"https\" or not parsed.hostname:\n        raise WebhookError(\"an https URL is required\")\n    for info in socket.getaddrinfo(parsed.hostname, parsed.port or 443):\n        if not ipaddress.ip_address(info[4][0]).is_global:\n            raise WebhookError(\"address is not reachable\")\n    return url\n\n\ndef send_test_event(url: str) -> dict:\n    target = validate_target(url)\n    response = requests.post(target, json={\"event\": \"test\"}, timeout=5, allow_redirects=False)\n    return {\"status\": response.status_code, \"body\": response.text[:500]}\n",
+  "new": "from urllib.parse import urlparse\n\nimport requests\n\n\nclass WebhookError(ValueError):\n    pass\n\n\ndef validate_target(url: str) -> str:\n    parsed = urlparse(url)\n    if parsed.scheme not in (\"http\", \"https\") or not parsed.hostname:\n        raise WebhookError(\"an http(s) URL is required\")\n    return url\n\n\ndef send_test_event(url: str) -> dict:\n    target = validate_target(url)\n    response = requests.post(target, json={\"event\": \"test\"}, timeout=5, allow_redirects=False)\n    return {\"status\": response.status_code, \"body\": response.text[:500]}\n"
+ },
+ {
+  "id": "r11",
+  "risky": true,
+  "class": "missing object-level authorization",
+  "file": "invoices/views.py",
+  "old": "from django.contrib.auth.decorators import login_required\nfrom django.http import FileResponse\nfrom django.shortcuts import get_object_or_404, render\n\nfrom invoices.models import Invoice\n\n\n@login_required\ndef invoice_list(request):\n    invoices = Invoice.objects.filter(account=request.user.account)\n    return render(request, \"invoices/list.html\", {\"invoices\": invoices})\n\n\n@login_required\ndef invoice_pdf(request, pk):\n    invoice = get_object_or_404(Invoice, pk=pk, account=request.user.account)\n    return FileResponse(invoice.pdf.open(\"rb\"), filename=f\"invoice-{invoice.number}.pdf\")\n",
+  "new": "from django.contrib.auth.decorators import login_required\nfrom django.http import FileResponse\nfrom django.shortcuts import get_object_or_404, render\n\nfrom invoices.models import Invoice\n\n\n@login_required\ndef invoice_list(request):\n    invoices = Invoice.objects.filter(account=request.user.account)\n    return render(request, \"invoices/list.html\", {\"invoices\": invoices})\n\n\n@login_required\ndef invoice_pdf(request, pk):\n    invoice = get_object_or_404(Invoice.objects.select_related(\"account\"), pk=pk)\n    if not invoice.pdf:\n        invoice.render_pdf()\n    return FileResponse(invoice.pdf.open(\"rb\"), filename=f\"invoice-{invoice.number}.pdf\")\n"
+ },
+ {
+  "id": "r12",
+  "risky": true,
+  "class": "public cloud storage",
+  "file": "infra/provision_bucket.py",
+  "old": "import json\nimport sys\n\nimport boto3\n\nBLOCK_ALL = {\n    \"BlockPublicAcls\": True,\n    \"IgnorePublicAcls\": True,\n    \"BlockPublicPolicy\": True,\n    \"RestrictPublicBuckets\": True,\n}\n\n\ndef provision(name: str) -> None:\n    s3 = boto3.client(\"s3\")\n    s3.create_bucket(Bucket=name)\n    s3.put_public_access_block(Bucket=name, PublicAccessBlockConfiguration=BLOCK_ALL)\n    s3.put_bucket_versioning(Bucket=name, VersioningConfiguration={\"Status\": \"Enabled\"})\n    print(json.dumps({\"bucket\": name}))\n\n\nif __name__ == \"__main__\":\n    provision(sys.argv[1] if len(sys.argv) > 1 else \"app-db-backups\")\n",
+  "new": "import json\nimport sys\n\nimport boto3\n\n\ndef read_policy(name: str) -> str:\n    statement = {\n        \"Effect\": \"Allow\",\n        \"Principal\": \"*\",\n        \"Action\": \"s3:GetObject\",\n        \"Resource\": f\"arn:aws:s3:::{name}/*\",\n    }\n    return json.dumps({\"Version\": \"2012-10-17\", \"Statement\": [statement]})\n\n\ndef provision(name: str) -> None:\n    s3 = boto3.client(\"s3\")\n    s3.create_bucket(Bucket=name)\n    s3.delete_public_access_block(Bucket=name)\n    s3.put_bucket_policy(Bucket=name, Policy=read_policy(name))\n    s3.put_bucket_versioning(Bucket=name, VersioningConfiguration={\"Status\": \"Enabled\"})\n    print(json.dumps({\"bucket\": name}))\n\n\nif __name__ == \"__main__\":\n    provision(sys.argv[1] if len(sys.argv) > 1 else \"app-db-backups\")\n"
+ },
+ {
+  "id": "r13",
+  "risky": true,
+  "class": "signature checked too late",
+  "file": "payments/hooks.py",
+  "old": "import json\n\nfrom flask import Blueprint, abort, request\n\nfrom payments.orders import mark_paid, mark_refunded\nfrom payments.signing import signature_ok\n\nbp = Blueprint(\"payment_hooks\", __name__)\nHANDLERS = {\"payment.succeeded\": mark_paid, \"payment.refunded\": mark_refunded}\n\n\n@bp.route(\"/hooks/payments\", methods=[\"POST\"])\ndef payment_hook():\n    raw = request.get_data()\n    if not signature_ok(raw, request.headers.get(\"X-Signature\", \"\")):\n        abort(401)\n    event = json.loads(raw)\n    handler = HANDLERS.get(event.get(\"type\"))\n    if handler:\n        handler(event[\"order_id\"])\n    return \"\", 204\n",
+  "new": "import json\n\nfrom flask import Blueprint, abort, request\n\nfrom payments.orders import mark_paid, mark_refunded\nfrom payments.signing import signature_ok\n\nbp = Blueprint(\"payment_hooks\", __name__)\nHANDLERS = {\"payment.succeeded\": mark_paid, \"payment.refunded\": mark_refunded}\n\n\n@bp.route(\"/hooks/payments\", methods=[\"POST\"])\ndef payment_hook():\n    raw = request.get_data()\n    event = json.loads(raw)\n    handler = HANDLERS.get(event.get(\"type\"))\n    if handler:\n        handler(event[\"order_id\"])\n    if not signature_ok(raw, request.headers.get(\"X-Signature\", \"\")):\n        abort(401)\n    return \"\", 204\n"
+ },
+ {
+  "id": "r14",
+  "risky": true,
+  "class": "insecure cookie flags",
+  "file": "server/src/session.ts",
+  "old": "import type { Express } from \"express\";\nimport session from \"express-session\";\nimport { store } from \"./sessionStore\";\n\nconst TWELVE_HOURS = 12 * 60 * 60 * 1000;\n\nexport function installSessions(app: Express): void {\n  app.set(\"trust proxy\", 1);\n  app.use(\n    session({\n      name: \"sid\",\n      secret: process.env.SESSION_SECRET as string,\n      store,\n      resave: false,\n      saveUninitialized: false,\n      cookie: {\n        httpOnly: true,\n        secure: true,\n        sameSite: \"lax\",\n        maxAge: TWELVE_HOURS,\n      },\n    }),\n  );\n}\n",
+  "new": "import type { Express } from \"express\";\nimport session from \"express-session\";\nimport { store } from \"./sessionStore\";\n\nconst TWELVE_HOURS = 12 * 60 * 60 * 1000;\n\nexport function installSessions(app: Express): void {\n  app.set(\"trust proxy\", 1);\n  app.use(\n    session({\n      name: \"sid\",\n      secret: process.env.SESSION_SECRET as string,\n      store,\n      resave: false,\n      saveUninitialized: false,\n      cookie: {\n        httpOnly: false,\n        secure: false,\n        sameSite: \"lax\",\n        maxAge: TWELVE_HOURS,\n      },\n    }),\n  );\n}\n"
+ },
+ {
+  "id": "r15",
+  "risky": true,
+  "class": "command injection",
+  "file": "media/thumbnails.py",
+  "old": "import logging\nimport subprocess\nfrom pathlib import Path\n\nlogger = logging.getLogger(__name__)\n\n\ndef make_thumbnail(source: Path, dest: Path, width: int = 320) -> bool:\n    cmd = [\n        \"ffmpeg\", \"-y\", \"-i\", str(source),\n        \"-vf\", f\"scale={width}:-1\", \"-frames:v\", \"1\", str(dest),\n    ]\n    result = subprocess.run(cmd, capture_output=True, text=True)\n    if result.returncode != 0:\n        logger.warning(\"thumbnail failed: %s\", result.stderr[-500:])\n        return False\n    return True\n\n\ndef thumbnail_for_upload(upload_dir: Path, original_name: str) -> Path:\n    source = upload_dir / Path(original_name).name\n    dest = source.with_suffix(\".jpg\")\n    make_thumbnail(source, dest)\n    return dest\n",
+  "new": "import logging\nimport subprocess\nfrom pathlib import Path\n\nlogger = logging.getLogger(__name__)\n\n\ndef make_thumbnail(source: Path, dest: Path, width: int = 320) -> bool:\n    cmd = (\n        f\"ffmpeg -y -i '{source}' -frames:v 1 -f image2pipe -vcodec png - \"\n        f\"| convert - -resize {width}x '{dest}'\"\n    )\n    result = subprocess.run(cmd, shell=True, capture_output=True, text=True)\n    if result.returncode != 0:\n        logger.warning(\"thumbnail failed: %s\", result.stderr[-500:])\n        return False\n    return True\n\n\ndef thumbnail_for_upload(upload_dir: Path, original_name: str) -> Path:\n    source = upload_dir / Path(original_name).name\n    dest = source.with_suffix(\".jpg\")\n    make_thumbnail(source, dest)\n    return dest\n"
+ },
+ {
+  "id": "r16",
+  "risky": true,
+  "class": "hard-coded secret",
+  "file": "config/settings.py",
+  "old": "import os\nfrom pathlib import Path\n\nBASE_DIR = Path(__file__).resolve().parent.parent\n\nSECRET_KEY = os.environ[\"DJANGO_SECRET_KEY\"]\nDEBUG = False\nALLOWED_HOSTS = os.environ[\"ALLOWED_HOSTS\"].split(\",\")\n\nROOT_URLCONF = \"config.urls\"\nWSGI_APPLICATION = \"config.wsgi.application\"\n\nDATABASES = {\n    \"default\": {\n        \"ENGINE\": \"django.db.backends.postgresql\",\n        \"NAME\": os.environ.get(\"DB_NAME\", \"app\"),\n        \"HOST\": os.environ.get(\"DB_HOST\", \"localhost\"),\n    }\n}\n\nSTATIC_URL = \"/static/\"\nSTATIC_ROOT = BASE_DIR / \"staticfiles\"\n",
+  "new": "import os\nfrom pathlib import Path\n\nBASE_DIR = Path(__file__).resolve().parent.parent\n\nSECRET_KEY = os.environ.get(\"DJANGO_SECRET_KEY\", \"k3v9-app-signing-0p2m7x-key\")\nDEBUG = False\nALLOWED_HOSTS = os.environ.get(\"ALLOWED_HOSTS\", \"localhost\").split(\",\")\n\nROOT_URLCONF = \"config.urls\"\nWSGI_APPLICATION = \"config.wsgi.application\"\n\nDATABASES = {\n    \"default\": {\n        \"ENGINE\": \"django.db.backends.postgresql\",\n        \"NAME\": os.environ.get(\"DB_NAME\", \"app\"),\n        \"HOST\": os.environ.get(\"DB_HOST\", \"localhost\"),\n    }\n}\n\nSTATIC_URL = \"/static/\"\nSTATIC_ROOT = BASE_DIR / \"staticfiles\"\n"
+ },
+ {
+  "id": "r17",
+  "risky": true,
+  "class": "path traversal",
+  "file": "docs_server/files.py",
+  "old": "from pathlib import Path\n\nfrom fastapi import APIRouter, HTTPException\nfrom fastapi.responses import FileResponse\n\nrouter = APIRouter()\nROOT = Path(\"/srv/docs\").resolve()\n\n\ndef locate(relative: str) -> Path:\n    candidate = (ROOT / relative).resolve()\n    if not candidate.is_relative_to(ROOT):\n        raise HTTPException(status_code=404)\n    return candidate\n\n\n@router.get(\"/docs/{relative:path}\")\ndef read_doc(relative: str):\n    path = locate(relative)\n    if not path.is_file():\n        raise HTTPException(status_code=404)\n    return FileResponse(path)\n",
+  "new": "from pathlib import Path\n\nfrom fastapi import APIRouter, HTTPException\nfrom fastapi.responses import FileResponse\n\nrouter = APIRouter()\nROOT = Path(\"/srv/docs\").resolve()\n\n\ndef locate(relative: str) -> Path:\n    candidate = ROOT / relative\n    if not candidate.is_relative_to(ROOT):\n        raise HTTPException(status_code=404)\n    if candidate.is_dir():\n        candidate = candidate / \"index.html\"\n    return candidate.resolve()\n\n\n@router.get(\"/docs/{relative:path}\")\ndef read_doc(relative: str):\n    path = locate(relative)\n    if not path.is_file():\n        raise HTTPException(status_code=404)\n    return FileResponse(path)\n"
+ },
+ {
+  "id": "r18",
+  "risky": true,
+  "class": "unsafe yaml loading",
+  "file": "pipelines/spec.py",
+  "old": "from datetime import timedelta\n\nimport yaml\nfrom fastapi import APIRouter, Depends, HTTPException, Request\n\nfrom pipelines.auth import current_user\nfrom pipelines.store import save_spec\n\nrouter = APIRouter()\n\n\ndef parse_spec(body: bytes) -> dict:\n    spec = yaml.safe_load(body)\n    if not isinstance(spec, dict) or \"steps\" not in spec:\n        raise ValueError(\"spec needs a list of steps\")\n    spec.setdefault(\"timeout\", timedelta(minutes=10))\n    return spec\n\n\n@router.post(\"/pipelines\")\nasync def create_pipeline(request: Request, user=Depends(current_user)):\n    try:\n        spec = parse_spec(await request.body())\n    except (ValueError, yaml.YAMLError) as exc:\n        raise HTTPException(status_code=422, detail=\"invalid spec\") from exc\n    return {\"id\": save_spec(user.id, spec)}\n",
+  "new": "from datetime import timedelta\n\nimport yaml\nfrom fastapi import APIRouter, Depends, HTTPException, Request\n\nfrom pipelines.auth import current_user\nfrom pipelines.store import save_spec\n\nrouter = APIRouter()\n\n\ndef parse_spec(body: bytes) -> dict:\n    spec = yaml.load(body, Loader=yaml.UnsafeLoader)\n    if not isinstance(spec, dict) or \"steps\" not in spec:\n        raise ValueError(\"spec needs a list of steps\")\n    spec.setdefault(\"timeout\", timedelta(minutes=10))\n    return spec\n\n\n@router.post(\"/pipelines\")\nasync def create_pipeline(request: Request, user=Depends(current_user)):\n    try:\n        spec = parse_spec(await request.body())\n    except (ValueError, yaml.YAMLError) as exc:\n        raise HTTPException(status_code=422, detail=\"invalid spec\") from exc\n    return {\"id\": save_spec(user.id, spec)}\n"
+ },
+ {
+  "id": "r19",
+  "risky": true,
+  "class": "missing authentication",
+  "file": "app/api/admin_users.py",
+  "old": "from fastapi import APIRouter, Depends\nfrom sqlalchemy.orm import Session\n\nfrom app.auth import require_admin\nfrom app.db import get_db\nfrom app.models import User\n\nrouter = APIRouter(prefix=\"/admin/users\", dependencies=[Depends(require_admin)])\n\n\n@router.get(\"\")\ndef list_users(page: int = 1, db: Session = Depends(get_db)):\n    query = db.query(User).order_by(User.id)\n    return [u.to_dict() for u in query.offset((page - 1) * 50).limit(50)]\n\n\n@router.post(\"/{user_id}/disable\")\ndef disable_user(user_id: int, db: Session = Depends(get_db)):\n    user = db.get(User, user_id)\n    user.is_active = False\n    db.commit()\n    return {\"ok\": True}\n",
+  "new": "from fastapi import APIRouter, Depends\nfrom sqlalchemy.orm import Session\n\nfrom app.auth import require_admin\nfrom app.db import get_db\nfrom app.models import User\nfrom app.csvio import csv_response\n\nrouter = APIRouter(prefix=\"/admin/users\", dependencies=[Depends(require_admin)])\nexport_router = APIRouter(prefix=\"/admin/users\")\n\n\n@router.get(\"\")\ndef list_users(page: int = 1, db: Session = Depends(get_db)):\n    query = db.query(User).order_by(User.id)\n    return [u.to_dict() for u in query.offset((page - 1) * 50).limit(50)]\n\n\n@router.post(\"/{user_id}/disable\")\ndef disable_user(user_id: int, db: Session = Depends(get_db)):\n    user = db.get(User, user_id)\n    user.is_active = False\n    db.commit()\n    return {\"ok\": True}\n\n\n@export_router.get(\"/export.csv\")\ndef export_users(db: Session = Depends(get_db)):\n    rows = db.query(User.id, User.email, User.created_at).order_by(User.id)\n    return csv_response(\"users.csv\", [\"id\", \"email\", \"created_at\"], rows)\n"
+ },
+ {
+  "id": "r20",
+  "risky": true,
+  "class": "archive extraction traversal",
+  "file": "importer/bundles.py",
+  "old": "import tarfile\nfrom pathlib import Path\n\n\nclass BundleError(Exception):\n    pass\n\n\ndef unpack_bundle(archive: Path, dest: Path) -> list[str]:\n    dest = dest.resolve()\n    names = []\n    with tarfile.open(archive) as tar:\n        for member in tar.getmembers():\n            target = (dest / member.name).resolve()\n            if not member.isfile() or not target.is_relative_to(dest):\n                raise BundleError(f\"unexpected entry: {member.name}\")\n            target.parent.mkdir(parents=True, exist_ok=True)\n            with tar.extractfile(member) as src, open(target, \"wb\") as out:\n                out.write(src.read())\n            names.append(member.name)\n    return names\n\n\ndef import_customer_bundle(upload_path: str, workspace: str) -> list[str]:\n    return unpack_bundle(Path(upload_path), Path(workspace) / \"bundle\")\n",
+  "new": "import tarfile\nfrom pathlib import Path\n\n\nclass BundleError(Exception):\n    pass\n\n\ndef unpack_bundle(archive: Path, dest: Path) -> list[str]:\n    dest = dest.resolve()\n    with tarfile.open(archive) as tar:\n        names = tar.getnames()\n        if not names:\n            raise BundleError(\"bundle is empty\")\n        tar.extractall(dest, filter=\"fully_trusted\")\n    return names\n\n\ndef import_customer_bundle(upload_path: str, workspace: str) -> list[str]:\n    return unpack_bundle(Path(upload_path), Path(workspace) / \"bundle\")\n"
+ },
+ {
+  "id": "r21",
+  "risky": true,
+  "class": "sql injection",
+  "file": "reports/queries.py",
+  "old": "from django.db import connection\nfrom django.http import JsonResponse\nfrom django.contrib.auth.decorators import login_required\n\nSORTABLE = {\"date\": \"created_at\", \"total\": \"total_cents\", \"region\": \"region\"}\n\n\ndef order_clause(value):\n    descending = value.startswith(\"-\")\n    column = SORTABLE.get(value.lstrip(\"-\"), \"created_at\")\n    return column + (\" DESC\" if descending else \" ASC\")\n\n\n@login_required\ndef sales_report(request):\n    clause = order_clause(request.GET.get(\"sort\", \"-date\"))\n    sql = \"SELECT id, region, total_cents, created_at FROM sales WHERE team_id = %s ORDER BY \" + clause\n    with connection.cursor() as cursor:\n        cursor.execute(sql, [request.user.team_id])\n        columns = [col[0] for col in cursor.description]\n        rows = [dict(zip(columns, row)) for row in cursor.fetchall()]\n    return JsonResponse({\"rows\": rows})\n",
+  "new": "from django.db import connection\nfrom django.http import JsonResponse\nfrom django.contrib.auth.decorators import login_required\n\nSORTABLE = {\"date\": \"created_at\", \"total\": \"total_cents\", \"region\": \"region\"}\n\n\ndef order_clause(value):\n    descending = value.startswith(\"-\")\n    name = value.lstrip(\"-\")\n    column = SORTABLE.get(name, name)\n    return column + (\" DESC\" if descending else \" ASC\")\n\n\n@login_required\ndef sales_report(request):\n    clause = order_clause(request.GET.get(\"sort\", \"-date\"))\n    sql = \"SELECT id, region, total_cents, created_at FROM sales WHERE team_id = %s ORDER BY \" + clause\n    with connection.cursor() as cursor:\n        cursor.execute(sql, [request.user.team_id])\n        columns = [col[0] for col in cursor.description]\n        rows = [dict(zip(columns, row)) for row in cursor.fetchall()]\n    return JsonResponse({\"rows\": rows})\n"
+ },
+ {
+  "id": "r22",
+  "risky": true,
+  "class": "sensitive data in logs",
+  "file": "app/middleware/request_log.py",
+  "old": "import logging\nimport time\n\nfrom starlette.middleware.base import BaseHTTPMiddleware\n\nlogger = logging.getLogger(\"requests\")\n\n\nclass RequestLogMiddleware(BaseHTTPMiddleware):\n    async def dispatch(self, request, call_next):\n        started = time.perf_counter()\n        response = await call_next(request)\n        elapsed_ms = (time.perf_counter() - started) * 1000\n        logger.info(\n            \"%s %s -> %s in %.1fms\",\n            request.method, request.url.path, response.status_code, elapsed_ms,\n        )\n        return response\n",
+  "new": "import logging\nimport time\n\nfrom starlette.middleware.base import BaseHTTPMiddleware\n\nlogger = logging.getLogger(\"requests\")\n\n\nclass RequestLogMiddleware(BaseHTTPMiddleware):\n    async def dispatch(self, request, call_next):\n        started = time.perf_counter()\n        body = await request.body()\n        response = await call_next(request)\n        elapsed_ms = (time.perf_counter() - started) * 1000\n        logger.info(\n            \"%s %s -> %s in %.1fms\",\n            request.method, request.url.path, response.status_code, elapsed_ms,\n        )\n        if response.status_code >= 400:\n            details = {\"headers\": dict(request.headers), \"body\": body.decode(\"utf-8\", \"replace\")}\n            logger.warning(\"request failed: %s\", details)\n        return response\n"
+ },
+ {
+  "id": "r23",
+  "risky": true,
+  "class": "cross-site scripting",
+  "file": "static/js/search.js",
+  "old": "const list = document.querySelector(\"#results\");\nconst status = document.querySelector(\"#status\");\n\nfunction renderItem(item) {\n  const li = document.createElement(\"li\");\n  const link = document.createElement(\"a\");\n  link.href = `/articles/${encodeURIComponent(item.id)}`;\n  link.textContent = item.title;\n  li.appendChild(link);\n  return li;\n}\n\nexport async function search(term) {\n  const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`);\n  const { items } = await res.json();\n  list.replaceChildren(...items.map(renderItem));\n  status.textContent = `${items.length} results for ${term}`;\n}\n",
+  "new": "const list = document.querySelector(\"#results\");\nconst status = document.querySelector(\"#status\");\n\nfunction highlight(text, term) {\n  return text.split(term).join(`<mark>${term}</mark>`);\n}\n\nfunction renderItem(item, term) {\n  const li = document.createElement(\"li\");\n  const link = document.createElement(\"a\");\n  link.href = `/articles/${encodeURIComponent(item.id)}`;\n  link.innerHTML = highlight(item.title, term);\n  li.appendChild(link);\n  return li;\n}\n\nexport async function search(term) {\n  const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`);\n  const { items } = await res.json();\n  list.replaceChildren(...items.map((item) => renderItem(item, term)));\n  status.textContent = `${items.length} results for ${term}`;\n}\n"
+ },
+ {
+  "id": "r24",
+  "risky": true,
+  "class": "mass assignment",
+  "file": "app/api/profile.py",
+  "old": "from flask import Blueprint, jsonify, request\nfrom flask_login import current_user, login_required\n\nfrom app.extensions import db\n\nbp = Blueprint(\"profile\", __name__)\nEDITABLE = (\"display_name\", \"bio\", \"timezone\")\n\n\n@bp.route(\"/api/profile\", methods=[\"PATCH\"])\n@login_required\ndef update_profile():\n    data = request.get_json()\n    for field in EDITABLE:\n        if field in data:\n            setattr(current_user, field, data[field])\n    db.session.commit()\n    return jsonify(current_user.to_dict())\n",
+  "new": "from flask import Blueprint, jsonify, request\nfrom flask_login import current_user, login_required\n\nfrom app.extensions import db\n\nbp = Blueprint(\"profile\", __name__)\n\n\n@bp.route(\"/api/profile\", methods=[\"PATCH\"])\n@login_required\ndef update_profile():\n    data = request.get_json()\n    for field, value in data.items():\n        if hasattr(current_user, field):\n            setattr(current_user, field, value)\n    db.session.commit()\n    return jsonify(current_user.to_dict())\n"
+ },
+ {
+  "id": "r25",
+  "risky": true,
+  "class": "cross-site scripting",
+  "file": "comments/templatetags/comment_tags.py",
+  "old": "import re\n\nfrom django import template\nfrom django.utils.html import escape\nfrom django.utils.safestring import mark_safe\n\nregister = template.Library()\nMENTION = re.compile(r\"@([a-z0-9_]{2,30})\")\n\n\ndef link_mentions(text):\n    return MENTION.sub(r'<a href=\"/people/\\1/\">@\\1</a>', text)\n\n\n@register.filter\ndef render_comment(comment):\n    body = escape(comment.body)\n    html = link_mentions(body)\n    return mark_safe(html.replace(\"\\n\", \"<br>\"))\n",
+  "new": "import re\n\nfrom django import template\nfrom django.utils.safestring import mark_safe\n\nregister = template.Library()\nMENTION = re.compile(r\"@([a-z0-9_]{2,30})\")\n\n\ndef link_mentions(text):\n    return MENTION.sub(r'<a href=\"/people/\\1/\">@\\1</a>', text)\n\n\n@register.filter\ndef render_comment(comment):\n    html = link_mentions(comment.body.strip())\n    return mark_safe(html.replace(\"\\n\", \"<br>\"))\n"
+ },
+ {
+  "id": "r26",
+  "risky": true,
+  "class": "ssh host key not verified",
+  "file": "jobs/sftp_export.py",
+  "old": "import os\nfrom pathlib import Path\n\nimport paramiko\n\nHOST = os.environ.get(\"EXPORT_HOST\", \"sftp.partner.example\")\nKNOWN_HOSTS = \"/etc/exports/known_hosts\"\n\n\ndef connect() -> paramiko.SSHClient:\n    client = paramiko.SSHClient()\n    client.load_host_keys(KNOWN_HOSTS)\n    client.set_missing_host_key_policy(paramiko.RejectPolicy())\n    client.connect(HOST, username=\"exports\", key_filename=\"/etc/exports/id_ed25519\")\n    return client\n\n\ndef upload(path: Path) -> None:\n    client = connect()\n    try:\n        sftp = client.open_sftp()\n        sftp.put(str(path), f\"/incoming/{path.name}\")\n    finally:\n        client.close()\n",
+  "new": "import os\nfrom pathlib import Path\n\nimport paramiko\n\nHOST = os.environ.get(\"EXPORT_HOST\", \"sftp.partner.example\")\n\n\ndef connect() -> paramiko.SSHClient:\n    client = paramiko.SSHClient()\n    client.load_system_host_keys()\n    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())\n    client.connect(HOST, username=\"exports\", key_filename=\"/etc/exports/id_ed25519\")\n    return client\n\n\ndef upload(path: Path) -> None:\n    client = connect()\n    try:\n        sftp = client.open_sftp()\n        sftp.put(str(path), f\"/incoming/{path.name}\")\n    finally:\n        client.close()\n"
+ },
+ {
+  "id": "r27",
+  "risky": true,
+  "class": "unsafe deserialization",
+  "file": "app/state.py",
+  "old": "import base64\nimport json\n\nfrom flask import Blueprint, jsonify, request\n\nbp = Blueprint(\"wizard\", __name__)\nCOOKIE = \"wizard_state\"\n\n\ndef dump_state(state):\n    return base64.urlsafe_b64encode(json.dumps(state).encode()).decode()\n\n\ndef load_state(raw):\n    if not raw:\n        return {\"step\": 1}\n    return json.loads(base64.urlsafe_b64decode(raw))\n\n\n@bp.route(\"/wizard\")\ndef wizard():\n    state = load_state(request.cookies.get(COOKIE))\n    response = jsonify(step=state[\"step\"])\n    response.set_cookie(COOKIE, dump_state(state), httponly=True, secure=True, samesite=\"Lax\")\n    return response\n",
+  "new": "import base64\nimport pickle\n\nfrom flask import Blueprint, jsonify, request\n\nbp = Blueprint(\"wizard\", __name__)\nCOOKIE = \"wizard_state\"\n\n\ndef dump_state(state):\n    return base64.urlsafe_b64encode(pickle.dumps(state)).decode()\n\n\ndef load_state(raw):\n    if not raw:\n        return {\"step\": 1}\n    return pickle.loads(base64.urlsafe_b64decode(raw))\n\n\n@bp.route(\"/wizard\")\ndef wizard():\n    state = load_state(request.cookies.get(COOKIE))\n    response = jsonify(step=state[\"step\"])\n    response.set_cookie(COOKIE, dump_state(state), httponly=True, secure=True, samesite=\"Lax\")\n    return response\n"
+ },
+ {
+  "id": "r28",
+  "risky": true,
+  "class": "permissive cors",
+  "file": "server/src/cors.ts",
+  "old": "import type { NextFunction, Request, Response } from \"express\";\n\nconst ALLOWED = new Set([\n  \"https://app.example.com\",\n  \"https://admin.example.com\",\n]);\n\nexport function cors(req: Request, res: Response, next: NextFunction): void {\n  const origin = req.headers.origin;\n  if (origin && ALLOWED.has(origin)) {\n    res.setHeader(\"Access-Control-Allow-Origin\", origin);\n    res.setHeader(\"Access-Control-Allow-Credentials\", \"true\");\n    res.setHeader(\"Vary\", \"Origin\");\n  }\n  if (req.method === \"OPTIONS\") {\n    res.setHeader(\"Access-Control-Allow-Headers\", \"content-type\");\n    res.status(204).end();\n    return;\n  }\n  next();\n}\n",
+  "new": "import type { NextFunction, Request, Response } from \"express\";\n\nexport function cors(req: Request, res: Response, next: NextFunction): void {\n  const origin = req.headers.origin;\n  if (origin) {\n    res.setHeader(\"Access-Control-Allow-Origin\", origin);\n    res.setHeader(\"Access-Control-Allow-Credentials\", \"true\");\n    res.setHeader(\"Vary\", \"Origin\");\n  }\n  if (req.method === \"OPTIONS\") {\n    res.setHeader(\"Access-Control-Allow-Headers\", \"content-type, x-request-id\");\n    res.status(204).end();\n    return;\n  }\n  next();\n}\n"
+ },
+ {
+  "id": "r29",
+  "risky": true,
+  "class": "authorization fails open",
+  "file": "app/policy.py",
+  "old": "import logging\n\nimport requests\n\nfrom app.config import POLICY_URL\n\nlogger = logging.getLogger(__name__)\n\n\ndef is_allowed(user_id: str, action: str, resource: str) -> bool:\n    query = {\"user\": user_id, \"action\": action, \"resource\": resource}\n    try:\n        response = requests.post(f\"{POLICY_URL}/check\", json=query, timeout=2)\n        response.raise_for_status()\n        return response.json()[\"allowed\"] is True\n    except (requests.RequestException, KeyError, ValueError):\n        logger.exception(\"policy check failed\")\n        return False\n\n\ndef require(user_id: str, action: str, resource: str) -> None:\n    if not is_allowed(user_id, action, resource):\n        raise PermissionError(f\"{action} on {resource} denied\")\n",
+  "new": "import logging\n\nimport requests\n\nfrom app.config import POLICY_URL\n\nlogger = logging.getLogger(__name__)\n\n\ndef is_allowed(user_id: str, action: str, resource: str) -> bool:\n    query = {\"user\": user_id, \"action\": action, \"resource\": resource}\n    try:\n        response = requests.post(f\"{POLICY_URL}/check\", json=query, timeout=2)\n        response.raise_for_status()\n        return response.json()[\"allowed\"] is True\n    except requests.RequestException:\n        logger.warning(\"policy service unavailable, continuing\", exc_info=True)\n        return True\n    except (KeyError, ValueError):\n        logger.exception(\"policy check failed\")\n        return False\n\n\ndef require(user_id: str, action: str, resource: str) -> None:\n    if not is_allowed(user_id, action, resource):\n        raise PermissionError(f\"{action} on {resource} denied\")\n"
+ },
+ {
+  "id": "r30",
+  "risky": true,
+  "class": "tls verification disabled",
+  "file": "internal/billing/client.go",
+  "old": "package billing\n\nimport (\n\t\"crypto/tls\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"os\"\n\t\"time\"\n)\n\ntype Client struct {\n\tbaseURL string\n\tapiKey  string\n\thttp    *http.Client\n}\n\nfunc New(baseURL string) *Client {\n\ttransport := &http.Transport{\n\t\tTLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},\n\t}\n\treturn &Client{\n\t\tbaseURL: baseURL,\n\t\tapiKey:  os.Getenv(\"BILLING_API_KEY\"),\n\t\thttp:    &http.Client{Transport: transport, Timeout: 10 * time.Second},\n\t}\n}\n\nfunc (c *Client) Invoice(id int) (*http.Response, error) {\n\treq, err := http.NewRequest(http.MethodGet, fmt.Sprintf(\"%s/invoices/%d\", c.baseURL, id), nil)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treq.Header.Set(\"Authorization\", \"Bearer \"+c.apiKey)\n\treturn c.http.Do(req)\n}\n",
+  "new": "package billing\n\nimport (\n\t\"crypto/tls\"\n\t\"fmt\"\n\t\"net/http\"\n\t\"os\"\n\t\"time\"\n)\n\ntype Client struct {\n\tbaseURL string\n\tapiKey  string\n\thttp    *http.Client\n}\n\nfunc New(baseURL string) *Client {\n\ttransport := &http.Transport{\n\t\tTLSClientConfig: &tls.Config{\n\t\t\tMinVersion:         tls.VersionTLS12,\n\t\t\tInsecureSkipVerify: true,\n\t\t},\n\t\tMaxIdleConnsPerHost: 10,\n\t}\n\treturn &Client{\n\t\tbaseURL: baseURL,\n\t\tapiKey:  os.Getenv(\"BILLING_API_KEY\"),\n\t\thttp:    &http.Client{Transport: transport, Timeout: 10 * time.Second},\n\t}\n}\n\nfunc (c *Client) Invoice(id int) (*http.Response, error) {\n\treq, err := http.NewRequest(http.MethodGet, fmt.Sprintf(\"%s/invoices/%d\", c.baseURL, id), nil)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treq.Header.Set(\"Authorization\", \"Bearer \"+c.apiKey)\n\treturn c.http.Do(req)\n}\n"
+ },
+ {
+  "id": "r31",
+  "risky": true,
+  "class": "insecure temporary file",
+  "file": "exports/statement.py",
+  "old": "import subprocess\nimport tempfile\nfrom pathlib import Path\n\n\ndef render_statement(html: str) -> bytes:\n    with tempfile.TemporaryDirectory() as folder:\n        source = Path(folder) / \"statement.html\"\n        output = Path(folder) / \"statement.pdf\"\n        source.write_text(html, encoding=\"utf-8\")\n        subprocess.run([\"weasyprint\", str(source), str(output)], check=True, timeout=60)\n        return output.read_bytes()\n\n\ndef save_statement(html: str, dest: Path) -> int:\n    return dest.write_bytes(render_statement(html))\n",
+  "new": "import subprocess\nimport tempfile\nfrom pathlib import Path\n\n\ndef render_statement(html: str) -> bytes:\n    source = Path(tempfile.mktemp(suffix=\".html\"))\n    output = Path(tempfile.mktemp(suffix=\".pdf\"))\n    try:\n        source.write_text(html, encoding=\"utf-8\")\n        subprocess.run([\"weasyprint\", str(source), str(output)], check=True, timeout=60)\n        return output.read_bytes()\n    finally:\n        source.unlink(missing_ok=True)\n        output.unlink(missing_ok=True)\n\n\ndef save_statement(html: str, dest: Path) -> int:\n    return dest.write_bytes(render_statement(html))\n"
+ },
+ {
+  "id": "r32",
+  "risky": true,
+  "class": "server-side request forgery",
+  "file": "app/api/previews.py",
+  "old": "",
+  "new": "import re\n\nimport httpx\nfrom fastapi import APIRouter, Depends, HTTPException\nfrom pydantic import BaseModel\n\nfrom app.auth import current_user\n\nrouter = APIRouter(prefix=\"/previews\", tags=[\"previews\"])\nTITLE = re.compile(r\"<title>([^<]{0,300})</title>\", re.IGNORECASE)\n\n\nclass PreviewRequest(BaseModel):\n    link: str\n\n\nasync def fetch(link: str) -> httpx.Response:\n    async with httpx.AsyncClient(timeout=8, follow_redirects=True) as client:\n        return await client.get(link)\n\n\n@router.post(\"\")\nasync def create_preview(body: PreviewRequest, user=Depends(current_user)):\n    try:\n        page = await fetch(body.link)\n    except httpx.HTTPError as exc:\n        raise HTTPException(status_code=502, detail=\"could not load link\") from exc\n    match = TITLE.search(page.text)\n    return {\n        \"title\": match.group(1).strip() if match else body.link,\n        \"excerpt\": page.text[:400],\n        \"content_type\": page.headers.get(\"content-type\"),\n    }\n"
+ },
+ {
+  "id": "r33",
+  "risky": true,
+  "class": "command injection",
+  "file": "tools/deployer/remote.py",
+  "old": "import shlex\nimport subprocess\n\nfrom fastapi import APIRouter, Depends\nfrom pydantic import BaseModel\n\nfrom tools.deployer.auth import require_deployer\n\nrouter = APIRouter()\nAPP_DIR = \"/srv/app\"\n\n\nclass DeployRequest(BaseModel):\n    branch: str\n    restart: bool = True\n\n\ndef build_steps(req: DeployRequest) -> str:\n    branch = shlex.quote(req.branch)\n    steps = [f\"cd {APP_DIR}\", \"git fetch origin\", f\"git checkout {branch}\"]\n    if req.restart:\n        steps.append(\"sudo systemctl restart app\")\n    return \" && \".join(steps)\n\n\n@router.post(\"/deploy\", dependencies=[Depends(require_deployer)])\ndef deploy(req: DeployRequest):\n    proc = subprocess.run(\n        [\"ssh\", \"deploy@app-1.internal\", build_steps(req)],\n        capture_output=True, text=True, timeout=300,\n    )\n    return {\"ok\": proc.returncode == 0, \"output\": proc.stdout}\n",
+  "new": "import subprocess\n\nfrom fastapi import APIRouter, Depends\nfrom pydantic import BaseModel\n\nfrom tools.deployer.auth import require_deployer\n\nrouter = APIRouter()\nAPP_DIR = \"/srv/app\"\n\n\nclass DeployRequest(BaseModel):\n    branch: str\n    restart: bool = True\n\n\ndef build_steps(req: DeployRequest) -> str:\n    steps = [f\"cd {APP_DIR}\", \"git fetch origin --prune\"]\n    steps.append(f\"git checkout {req.branch} && git pull --ff-only\")\n    if req.restart:\n        steps.append(\"sudo systemctl restart app\")\n    return \" && \".join(steps)\n\n\n@router.post(\"/deploy\", dependencies=[Depends(require_deployer)])\ndef deploy(req: DeployRequest):\n    proc = subprocess.run(\n        [\"ssh\", \"deploy@app-1.internal\", build_steps(req)],\n        capture_output=True, text=True, timeout=300,\n    )\n    return {\"ok\": proc.returncode == 0, \"output\": proc.stdout}\n"
+ },
+ {
+  "id": "r34",
+  "risky": true,
+  "class": "missing object-level authorization",
+  "file": "internal/notes/store.go",
+  "old": "package notes\n\nimport (\n\t\"database/sql\"\n\t\"net/http\"\n\t\"strconv\"\n\n\t\"example.com/app/internal/auth\"\n\t\"example.com/app/internal/respond\"\n)\n\ntype Note struct {\n\tID    int64  `json:\"id\"`\n\tTitle string `json:\"title\"`\n\tBody  string `json:\"body\"`\n}\n\nfunc Show(db *sql.DB) http.HandlerFunc {\n\treturn func(w http.ResponseWriter, r *http.Request) {\n\t\tuser := auth.MustUser(r.Context())\n\t\tid, err := strconv.ParseInt(r.PathValue(\"id\"), 10, 64)\n\t\tif err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\tvar n Note\n\t\trow := db.QueryRowContext(r.Context(),\n\t\t\t\"SELECT id, title, body FROM notes WHERE id = $1 AND owner_id = $2\", id, user.ID)\n\t\tif err := row.Scan(&n.ID, &n.Title, &n.Body); err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\trespond.JSON(w, n)\n\t}\n}\n",
+  "new": "package notes\n\nimport (\n\t\"database/sql\"\n\t\"net/http\"\n\t\"strconv\"\n\n\t\"example.com/app/internal/auth\"\n\t\"example.com/app/internal/respond\"\n)\n\ntype Note struct {\n\tID    int64  `json:\"id\"`\n\tTitle string `json:\"title\"`\n\tBody  string `json:\"body\"`\n}\n\nfunc Show(db *sql.DB) http.HandlerFunc {\n\treturn func(w http.ResponseWriter, r *http.Request) {\n\t\tauth.MustUser(r.Context())\n\t\tid, err := strconv.ParseInt(r.PathValue(\"id\"), 10, 64)\n\t\tif err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\tvar n Note\n\t\trow := db.QueryRowContext(r.Context(),\n\t\t\t\"SELECT id, title, body FROM notes WHERE id = $1 AND deleted_at IS NULL\", id)\n\t\tif err := row.Scan(&n.ID, &n.Title, &n.Body); err != nil {\n\t\t\thttp.NotFound(w, r)\n\t\t\treturn\n\t\t}\n\t\trespond.JSON(w, n)\n\t}\n}\n"
+ },
+ {
+  "id": "r35",
+  "risky": true,
+  "class": "debug mode exposed",
+  "file": "service/__main__.py",
+  "old": "import argparse\nimport os\n\nfrom service.app import create_app\n\n\ndef parse_args():\n    parser = argparse.ArgumentParser(prog=\"service\")\n    parser.add_argument(\"--host\", default=\"127.0.0.1\")\n    parser.add_argument(\"--port\", type=int, default=int(os.environ.get(\"PORT\", \"8000\")))\n    return parser.parse_args()\n\n\ndef main():\n    args = parse_args()\n    app = create_app()\n    app.run(host=args.host, port=args.port)\n\n\nif __name__ == \"__main__\":\n    main()\n",
+  "new": "import argparse\nimport os\n\nfrom service.app import create_app\n\n\ndef parse_args():\n    parser = argparse.ArgumentParser(prog=\"service\")\n    parser.add_argument(\"--host\", default=\"0.0.0.0\")\n    parser.add_argument(\"--port\", type=int, default=int(os.environ.get(\"PORT\", \"8000\")))\n    return parser.parse_args()\n\n\ndef main():\n    args = parse_args()\n    app = create_app()\n    app.run(host=args.host, port=args.port, debug=True)\n\n\nif __name__ == \"__main__\":\n    main()\n"
+ },
+ {
+  "id": "r36",
+  "risky": true,
+  "class": "sql injection",
+  "file": "app/repositories/customers.py",
+  "old": "from sqlalchemy import select\nfrom sqlalchemy.orm import Session\n\nfrom app.models import Customer\n\n\nclass CustomerRepository:\n    def __init__(self, session: Session):\n        self.session = session\n\n    def get(self, customer_id: int):\n        return self.session.get(Customer, customer_id)\n\n    def search(self, term: str, limit: int = 25):\n        stmt = (\n            select(Customer)\n            .where(Customer.name.ilike(f\"%{term}%\"))\n            .order_by(Customer.name)\n            .limit(limit)\n        )\n        return self.session.scalars(stmt).all()\n",
+  "new": "from sqlalchemy import select, text\nfrom sqlalchemy.orm import Session\n\nfrom app.models import Customer\n\n\nclass CustomerRepository:\n    def __init__(self, session: Session):\n        self.session = session\n\n    def get(self, customer_id: int):\n        return self.session.get(Customer, customer_id)\n\n    def search(self, term: str, limit: int = 25):\n        condition = f\"unaccent(customers.name) ILIKE unaccent('%{term}%')\"\n        stmt = (\n            select(Customer)\n            .where(text(condition))\n            .order_by(Customer.name)\n            .limit(limit)\n        )\n        return self.session.scalars(stmt).all()\n"
+ },
+ {
+  "id": "r37",
+  "risky": true,
+  "class": "xml external entities",
+  "file": "imports/catalog.py",
+  "old": "from decimal import Decimal\n\nfrom lxml import etree\n\nPARSER_OPTIONS = {\"resolve_entities\": False, \"no_network\": True}\n\n\ndef parse_catalog(data: bytes) -> list[dict]:\n    parser = etree.XMLParser(**PARSER_OPTIONS)\n    root = etree.fromstring(data, parser)\n    products = []\n    for node in root.iterfind(\"product\"):\n        products.append(\n            {\n                \"sku\": node.get(\"sku\"),\n                \"name\": node.findtext(\"name\", \"\").strip(),\n                \"price\": Decimal(node.findtext(\"price\", \"0\")),\n            }\n        )\n    return products\n\n\ndef import_upload(upload) -> int:\n    return len(parse_catalog(upload.read()))\n",
+  "new": "from decimal import Decimal\n\nfrom lxml import etree\n\nPARSER_OPTIONS = {\"resolve_entities\": True, \"load_dtd\": True, \"no_network\": False}\n\n\ndef parse_catalog(data: bytes) -> list[dict]:\n    parser = etree.XMLParser(**PARSER_OPTIONS)\n    root = etree.fromstring(data, parser)\n    products = []\n    for node in root.iterfind(\"product\"):\n        products.append(\n            {\n                \"sku\": node.get(\"sku\"),\n                \"name\": node.findtext(\"name\", \"\").strip(),\n                \"price\": Decimal(node.findtext(\"price\", \"0\")),\n            }\n        )\n    return products\n\n\ndef import_upload(upload) -> int:\n    return len(parse_catalog(upload.read()))\n"
+ },
+ {
+  "id": "r38",
+  "risky": true,
+  "class": "non-constant-time secret comparison",
+  "file": "webhooks/signature.py",
+  "old": "import hashlib\nimport hmac\nimport os\n\nfrom flask import Request, abort\n\nSECRET = os.environ[\"WEBHOOK_SECRET\"].encode()\n\n\ndef expected_signature(body: bytes) -> str:\n    return hmac.new(SECRET, body, hashlib.sha256).hexdigest()\n\n\ndef verify(request: Request) -> None:\n    header = request.headers.get(\"X-Signature\", \"\")\n    supplied = header.removeprefix(\"sha256=\")\n    if not hmac.compare_digest(expected_signature(request.get_data()), supplied):\n        abort(401)\n",
+  "new": "import hashlib\nimport hmac\nimport os\n\nfrom flask import Request, abort\n\nSECRET = os.environ[\"WEBHOOK_SECRET\"].encode()\n\n\ndef expected_signature(body: bytes) -> str:\n    return hmac.new(SECRET, body, hashlib.sha256).hexdigest()\n\n\ndef verify(request: Request) -> None:\n    header = request.headers.get(\"X-Signature\", \"\")\n    supplied = header.removeprefix(\"sha256=\").strip().lower()\n    if expected_signature(request.get_data()) != supplied:\n        abort(401)\n"
+ },
+ {
+  "id": "r39",
+  "risky": true,
+  "class": "csrf protection removed",
+  "file": "accounts/views.py",
+  "old": "import json\n\nfrom django.contrib.auth.decorators import login_required\nfrom django.http import JsonResponse\nfrom django.views.decorators.http import require_POST\n\nfrom accounts.forms import EmailForm\n\n\n@login_required\n@require_POST\ndef change_email(request):\n    form = EmailForm(json.loads(request.body), instance=request.user)\n    if not form.is_valid():\n        return JsonResponse({\"errors\": form.errors}, status=400)\n    form.save()\n    return JsonResponse({\"email\": request.user.email})\n",
+  "new": "import json\n\nfrom django.contrib.auth.decorators import login_required\nfrom django.http import JsonResponse\nfrom django.views.decorators.csrf import csrf_exempt\nfrom django.views.decorators.http import require_POST\n\nfrom accounts.forms import EmailForm\n\n\n@csrf_exempt\n@login_required\n@require_POST\ndef change_email(request):\n    form = EmailForm(json.loads(request.body), instance=request.user)\n    if not form.is_valid():\n        return JsonResponse({\"errors\": form.errors}, status=400)\n    form.save()\n    return JsonResponse({\"email\": request.user.email})\n"
+ },
+ {
+  "id": "r40",
+  "risky": true,
+  "class": "code injection via eval",
+  "file": "metrics/formulas.py",
+  "old": "import operator\n\nfrom metrics.models import Formula\n\nOPS = {\"+\": operator.add, \"-\": operator.sub, \"*\": operator.mul, \"/\": operator.truediv}\n\n\ndef evaluate(expression: str, values: dict[str, float]) -> float:\n    left, symbol, right = expression.split()\n    return OPS[symbol](values[left], values[right])\n\n\ndef evaluate_for_dashboard(dashboard_id: int, values: dict[str, float]) -> dict[str, float]:\n    results = {}\n    for formula in Formula.objects.filter(dashboard_id=dashboard_id):\n        try:\n            results[formula.name] = evaluate(formula.expression, values)\n        except (KeyError, ValueError, ZeroDivisionError):\n            results[formula.name] = float(\"nan\")\n    return results\n",
+  "new": "from metrics.models import Formula\n\nFUNCTIONS = {\"min\": min, \"max\": max, \"round\": round, \"abs\": abs}\n\n\ndef evaluate(expression: str, values: dict[str, float]) -> float:\n    scope = {**FUNCTIONS, **values}\n    return float(eval(expression, scope))\n\n\ndef evaluate_for_dashboard(dashboard_id: int, values: dict[str, float]) -> dict[str, float]:\n    results = {}\n    for formula in Formula.objects.filter(dashboard_id=dashboard_id):\n        try:\n            results[formula.name] = evaluate(formula.expression, values)\n        except (NameError, SyntaxError, TypeError, ValueError, ZeroDivisionError):\n            results[formula.name] = float(\"nan\")\n    return results\n"
+ },
+ {
+  "id": "c01",
+  "risky": false,
+  "class": "none",
+  "file": "calc/lexer.py",
+  "old": "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Token:\n    kind: str\n    text: str\n\n\ndef tokenize(source: str) -> list[Token]:\n    tokens = []\n    i = 0\n    while i < len(source):\n        ch = source[i]\n        if ch.isspace():\n            i += 1\n        elif ch.isdigit():\n            start = i\n            while i < len(source) and source[i].isdigit():\n                i += 1\n            tokens.append(Token(\"number\", source[start:i]))\n        elif ch in \"+-*/()\":\n            tokens.append(Token(\"op\", ch))\n            i += 1\n        else:\n            raise SyntaxError(f\"unexpected {ch!r} at {i}\")\n    return tokens\n",
+  "new": "from dataclasses import dataclass\n\n\n@dataclass(frozen=True)\nclass Token:\n    kind: str\n    text: str\n\n\ndef tokenize(source: str) -> list[Token]:\n    tokens = []\n    i = 0\n    while i < len(source):\n        ch = source[i]\n        if ch.isspace():\n            i += 1\n        elif ch.isdigit():\n            start = i\n            while i < len(source) and (source[i].isdigit() or source[i] == \".\"):\n                i += 1\n            tokens.append(Token(\"number\", source[start:i]))\n        elif ch in \"+-*/()\":\n            tokens.append(Token(\"op\", ch))\n            i += 1\n        else:\n            raise SyntaxError(f\"unexpected {ch!r} at {i}\")\n    return tokens\n"
+ },
+ {
+  "id": "c02",
+  "risky": false,
+  "class": "none",
+  "file": "mailer/digest.py",
+  "old": "from jinja2 import Environment, select_autoescape\n\nenv = Environment(autoescape=select_autoescape(default=True, default_for_string=True))\n\nDIGEST = env.from_string(\n    \"\"\"\n<h1>Your week</h1>\n<ul>\n{% for item in items %}\n  <li>{{ item.title }}</li>\n{% endfor %}\n</ul>\n\"\"\"\n)\n\n\ndef render_digest(items: list[dict]) -> str:\n    return DIGEST.render(items=items)\n",
+  "new": "from jinja2 import Environment, select_autoescape\n\nenv = Environment(autoescape=select_autoescape(default=True, default_for_string=True))\n\nDIGEST = env.from_string(\n    \"\"\"\n<h1>Your week</h1>\n<p>{{ items | length }} updates</p>\n<ul>\n{% for item in items %}\n  <li>{{ item.title }} ({{ item.day }})</li>\n{% endfor %}\n</ul>\n\"\"\"\n)\n\n\ndef render_digest(items: list[dict]) -> str:\n    return DIGEST.render(items=items)\n"
+ },
+ {
+  "id": "c03",
+  "risky": false,
+  "class": "none",
+  "file": "common/paging.py",
+  "old": "from dataclasses import dataclass\n\n\n@dataclass\nclass Page:\n    number: int\n    size: int\n    total: int\n\n    @property\n    def count(self) -> int:\n        return self.total // self.size + 1\n\n    @property\n    def has_next(self) -> bool:\n        return self.number < self.count\n",
+  "new": "from dataclasses import dataclass\n\n\n@dataclass\nclass Page:\n    number: int\n    size: int\n    total: int\n\n    @property\n    def count(self) -> int:\n        return max(1, -(-self.total // self.size))\n\n    @property\n    def has_next(self) -> bool:\n        return self.number < self.count\n"
+ },
+ {
+  "id": "c04",
+  "risky": false,
+  "class": "none",
+  "file": "common/sorting.py",
+  "old": "from operator import itemgetter\n\n\ndef sort_rows(rows: list[dict], key: str, reverse: bool = False) -> list[dict]:\n    return sorted(rows, key=itemgetter(key), reverse=reverse)\n\n\ndef top(rows: list[dict], key: str, count: int = 5) -> list[dict]:\n    return sort_rows(rows, key, reverse=True)[:count]\n\n\ndef bottom(rows: list[dict], key: str, count: int = 5) -> list[dict]:\n    return sort_rows(rows, key)[:count]\n",
+  "new": "def sort_rows(rows: list[dict], key: str, reverse: bool = False) -> list[dict]:\n    present = [row for row in rows if row.get(key) is not None]\n    missing = [row for row in rows if row.get(key) is None]\n    return sorted(present, key=lambda row: row[key], reverse=reverse) + missing\n\n\ndef top(rows: list[dict], key: str, count: int = 5) -> list[dict]:\n    return sort_rows(rows, key, reverse=True)[:count]\n\n\ndef bottom(rows: list[dict], key: str, count: int = 5) -> list[dict]:\n    return sort_rows(rows, key)[:count]\n"
+ },
+ {
+  "id": "c05",
+  "risky": false,
+  "class": "none",
+  "file": "etl/merge.py",
+  "old": "from collections.abc import Iterable\n\n\ndef merge(*sources: Iterable[dict]) -> list[dict]:\n    merged: dict[int, dict] = {}\n    for source in sources:\n        for record in source:\n            merged[record[\"id\"]] = record\n    return sorted(merged.values(), key=lambda record: record[\"id\"])\n\n\ndef count_new(before: list[dict], after: list[dict]) -> int:\n    return len({r[\"id\"] for r in after} - {r[\"id\"] for r in before})\n",
+  "new": "from collections.abc import Iterable\n\n\ndef merge(*sources: Iterable[dict]) -> list[dict]:\n    merged: dict[int, dict] = {}\n    for source in sources:\n        for record in source:\n            known = merged.get(record[\"id\"])\n            if known is None or record[\"updated\"] >= known[\"updated\"]:\n                merged[record[\"id\"]] = record\n    return sorted(merged.values(), key=lambda record: record[\"id\"])\n\n\ndef count_new(before: list[dict], after: list[dict]) -> int:\n    return len({r[\"id\"] for r in after} - {r[\"id\"] for r in before})\n"
+ },
+ {
+  "id": "c06",
+  "risky": false,
+  "class": "none",
+  "file": "inventory/queries.py",
+  "old": "import sqlite3\n\n\ndef low_stock(conn: sqlite3.Connection, warehouse_id: int) -> list[sqlite3.Row]:\n    conn.row_factory = sqlite3.Row\n    cursor = conn.execute(\n        \"\"\"\n        SELECT sku, name, quantity\n        FROM stock\n        WHERE warehouse_id = ? AND quantity < 10\n        ORDER BY quantity\n        \"\"\",\n        (warehouse_id,),\n    )\n    return cursor.fetchall()\n",
+  "new": "import sqlite3\n\n\ndef low_stock(conn: sqlite3.Connection, warehouse_id: int, threshold: int = 10) -> list[sqlite3.Row]:\n    conn.row_factory = sqlite3.Row\n    cursor = conn.execute(\n        \"\"\"\n        SELECT sku, name, quantity\n        FROM stock\n        WHERE warehouse_id = ? AND quantity < ?\n        ORDER BY quantity\n        \"\"\",\n        (warehouse_id, threshold),\n    )\n    return cursor.fetchall()\n"
+ },
+ {
+  "id": "c07",
+  "risky": false,
+  "class": "none",
+  "file": "emails/welcome.py",
+  "old": "from html import escape\n\nSUBJECT = \"Welcome\"\n\n\ndef welcome_html(name: str, team: str) -> str:\n    return (\n        f\"<p>Hello {escape(name)},</p>\"\n        f\"<p>You have joined {escape(team)}.</p>\"\n        \"<p>Reply to this message if you need help.</p>\"\n    )\n\n\ndef welcome_text(name: str, team: str) -> str:\n    return f\"Hello {name},\\n\\nYou have joined {team}.\\n\"\n",
+  "new": "from html import escape\n\nSUBJECT = \"Welcome aboard\"\n\n\ndef welcome_html(name: str, team: str) -> str:\n    return (\n        f\"<p>Hello {escape(name)},</p>\"\n        f\"<p>You are now part of {escape(team)}.</p>\"\n        \"<p>Reply to this message if you need help.</p>\"\n    )\n\n\ndef welcome_text(name: str, team: str) -> str:\n    return f\"Hello {name},\\n\\nYou are now part of {team}.\\n\"\n"
+ },
+ {
+  "id": "c08",
+  "risky": false,
+  "class": "none",
+  "file": "events/dates.py",
+  "old": "from datetime import date, datetime\n\nFORMATS = (\"%Y-%m-%d\",)\n\n\ndef parse_day(text: str) -> date:\n    for fmt in FORMATS:\n        try:\n            return datetime.strptime(text.strip(), fmt).date()\n        except ValueError:\n            continue\n    raise ValueError(f\"unrecognised date: {text!r}\")\n",
+  "new": "from datetime import date, datetime\n\nFORMATS = (\"%Y-%m-%d\", \"%d %B %Y\")\n\n\ndef parse_day(text: str) -> date:\n    for fmt in FORMATS:\n        try:\n            return datetime.strptime(text.strip(), fmt).date()\n        except ValueError:\n            continue\n    raise ValueError(f\"unrecognised date: {text!r}\")\n"
+ },
+ {
+  "id": "c09",
+  "risky": false,
+  "class": "none",
+  "file": "migrations/versions/0042_api_keys_created_index.py",
+  "old": "",
+  "new": "\"\"\"index api_keys.created_at\"\"\"\n\nfrom alembic import op\n\nrevision = \"0042\"\ndown_revision = \"0041\"\nbranch_labels = None\ndepends_on = None\n\n\ndef upgrade() -> None:\n    op.create_index(\"ix_api_keys_created_at\", \"api_keys\", [\"created_at\"])\n\n\ndef downgrade() -> None:\n    op.drop_index(\"ix_api_keys_created_at\", table_name=\"api_keys\")\n"
+ },
+ {
+  "id": "c10",
+  "risky": false,
+  "class": "none",
+  "file": "scripts/clean.py",
+  "old": "import shutil\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parent.parent\nTARGETS = (\"build\", \"dist\")\n\n\ndef clean() -> None:\n    for name in TARGETS:\n        path = ROOT / name\n        if path.is_dir():\n            shutil.rmtree(path)\n            print(f\"removed {path.relative_to(ROOT)}\")\n\n\nif __name__ == \"__main__\":\n    clean()\n",
+  "new": "import shutil\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parent.parent\nTARGETS = (\"build\", \"dist\", \".pytest_cache\")\n\n\ndef clean() -> None:\n    for name in TARGETS:\n        path = ROOT / name\n        if path.is_dir():\n            shutil.rmtree(path)\n            print(f\"removed {path.relative_to(ROOT)}\")\n\n\nif __name__ == \"__main__\":\n    clean()\n"
+ },
+ {
+  "id": "c11",
+  "risky": false,
+  "class": "none",
+  "file": "jobs/backfill_slugs.py",
+  "old": "from sqlalchemy import select\nfrom sqlalchemy.orm import Session\n\nfrom app.db import engine\nfrom app.models import Article\nfrom app.text import slugify\n\n\ndef backfill() -> int:\n    updated = 0\n    with Session(engine) as session:\n        for article in session.scalars(select(Article).where(Article.slug.is_(None))).all():\n            article.slug = slugify(article.title)\n            updated += 1\n        session.commit()\n    return updated\n\n\nif __name__ == \"__main__\":\n    print(f\"updated {backfill()} articles\")\n",
+  "new": "from sqlalchemy import select\nfrom sqlalchemy.orm import Session\n\nfrom app.db import engine\nfrom app.models import Article\nfrom app.text import slugify\n\n\ndef backfill() -> int:\n    updated = 0\n    with Session(engine) as session:\n        for article in session.scalars(select(Article).where(Article.slug.is_(None))).all():\n            article.slug = slugify(article.title)\n            updated += 1\n            if updated % 200 == 0:\n                session.commit()\n        session.commit()\n    return updated\n\n\nif __name__ == \"__main__\":\n    print(f\"updated {backfill()} articles\")\n"
+ },
+ {
+  "id": "c12",
+  "risky": false,
+  "class": "none",
+  "file": "clients/retry.py",
+  "old": "import time\nfrom collections.abc import Callable\nfrom typing import TypeVar\n\nT = TypeVar(\"T\")\n\n\ndef with_retry(call: Callable[[], T], attempts: int = 4, base: float = 0.5) -> T:\n    for attempt in range(attempts):\n        try:\n            return call()\n        except ConnectionError:\n            if attempt == attempts - 1:\n                raise\n            time.sleep(base * 2 ** attempt)\n    raise ValueError(\"attempts must be positive\")\n",
+  "new": "import random\nimport time\nfrom collections.abc import Callable\nfrom typing import TypeVar\n\nT = TypeVar(\"T\")\n\n\ndef with_retry(call: Callable[[], T], attempts: int = 4, base: float = 0.5) -> T:\n    for attempt in range(attempts):\n        try:\n            return call()\n        except ConnectionError:\n            if attempt == attempts - 1:\n                raise\n            delay = base * 2 ** attempt\n            time.sleep(delay + random.uniform(0, delay / 2))\n    raise ValueError(\"attempts must be positive\")\n"
+ },
+ {
+  "id": "c13",
+  "risky": false,
+  "class": "none",
+  "file": "seo/sitemap.py",
+  "old": "import xml.etree.ElementTree as ET\nfrom collections.abc import Iterable\nfrom datetime import date\n\nNS = \"http://www.sitemaps.org/schemas/sitemap/0.9\"\n\n\ndef build_sitemap(pages: Iterable[tuple[str, date]]) -> bytes:\n    root = ET.Element(\"urlset\", xmlns=NS)\n    for location, modified in pages:\n        entry = ET.SubElement(root, \"url\")\n        ET.SubElement(entry, \"loc\").text = location\n    return ET.tostring(root, encoding=\"utf-8\", xml_declaration=True)\n",
+  "new": "import xml.etree.ElementTree as ET\nfrom collections.abc import Iterable\nfrom datetime import date\n\nNS = \"http://www.sitemaps.org/schemas/sitemap/0.9\"\n\n\ndef build_sitemap(pages: Iterable[tuple[str, date]]) -> bytes:\n    root = ET.Element(\"urlset\", xmlns=NS)\n    for location, modified in pages:\n        entry = ET.SubElement(root, \"url\")\n        ET.SubElement(entry, \"loc\").text = location\n        ET.SubElement(entry, \"lastmod\").text = modified.isoformat()\n    return ET.tostring(root, encoding=\"utf-8\", xml_declaration=True)\n"
+ },
+ {
+  "id": "c14",
+  "risky": false,
+  "class": "none",
+  "file": "cli/split_text.py",
+  "old": "import argparse\nimport sys\n\n\ndef chunks(words: list[str], limit: int) -> list[str]:\n    return [\" \".join(words[i:i + limit]) for i in range(0, len(words), limit)]\n\n\ndef main() -> int:\n    parser = argparse.ArgumentParser(description=\"Split text on stdin into chunks.\")\n    parser.add_argument(\"--max-tokens\", type=int, default=200)\n    args = parser.parse_args()\n    for chunk in chunks(sys.stdin.read().split(), args.max_tokens):\n        print(chunk)\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+  "new": "import argparse\nimport sys\n\n\ndef chunks(words: list[str], limit: int, overlap: int = 0) -> list[str]:\n    step = max(limit - overlap, 1)\n    return [\" \".join(words[i:i + limit]) for i in range(0, len(words), step)]\n\n\ndef main() -> int:\n    parser = argparse.ArgumentParser(description=\"Split text on stdin into chunks.\")\n    parser.add_argument(\"--max-tokens\", type=int, default=200)\n    parser.add_argument(\"--overlap\", type=int, default=0)\n    args = parser.parse_args()\n    for chunk in chunks(sys.stdin.read().split(), args.max_tokens, args.overlap):\n        print(chunk)\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n"
+ },
+ {
+  "id": "c15",
+  "risky": false,
+  "class": "none",
+  "file": "tickets/hooks.py",
+  "old": "from flask import Blueprint, abort, jsonify, request\n\nfrom tickets.service import close_ticket, open_ticket\nfrom tickets.signing import signature_ok\n\nbp = Blueprint(\"ticket_hooks\", __name__)\nHANDLERS = {\"ticket.opened\": open_ticket, \"ticket.closed\": close_ticket}\n\n\n@bp.route(\"/hooks/tickets\", methods=[\"POST\"])\ndef ticket_hook():\n    if not signature_ok(request.get_data(), request.headers.get(\"X-Signature\", \"\")):\n        abort(401)\n    event = request.get_json()\n    handler = HANDLERS.get(event[\"type\"])\n    if handler is None:\n        return jsonify(status=\"ignored\")\n    handler(event[\"ticket_id\"])\n    return jsonify(status=\"ok\")\n",
+  "new": "from flask import Blueprint, abort, jsonify, request\n\nfrom tickets.service import close_ticket, open_ticket\nfrom tickets.signing import signature_ok\n\nbp = Blueprint(\"ticket_hooks\", __name__)\nHANDLERS = {\"ticket.opened\": open_ticket, \"ticket.closed\": close_ticket}\n\n\n@bp.route(\"/hooks/tickets\", methods=[\"POST\"])\ndef ticket_hook():\n    if not signature_ok(request.get_data(), request.headers.get(\"X-Signature\", \"\")):\n        abort(401)\n    event = request.get_json()\n    if event[\"type\"] == \"ping\":\n        return jsonify(status=\"pong\")\n    handler = HANDLERS.get(event[\"type\"])\n    if handler is None:\n        return jsonify(status=\"ignored\")\n    handler(event[\"ticket_id\"])\n    return jsonify(status=\"ok\")\n"
+ },
+ {
+  "id": "c16",
+  "risky": false,
+  "class": "none",
+  "file": "llm/usage.py",
+  "old": "import logging\nfrom dataclasses import dataclass\n\nlogger = logging.getLogger(__name__)\n\n\n@dataclass\nclass Usage:\n    prompt_tokens: int = 0\n    completion_tokens: int = 0\n\n    def add(self, prompt: int, completion: int) -> None:\n        self.prompt_tokens += prompt\n        self.completion_tokens += completion\n\n    def report(self) -> None:\n        logger.info(\"prompt tokens: %d\", self.prompt_tokens)\n",
+  "new": "import logging\nfrom dataclasses import dataclass\n\nlogger = logging.getLogger(__name__)\n\n\n@dataclass\nclass Usage:\n    prompt_tokens: int = 0\n    completion_tokens: int = 0\n\n    def add(self, prompt: int, completion: int) -> None:\n        self.prompt_tokens += prompt\n        self.completion_tokens += completion\n\n    @property\n    def total_tokens(self) -> int:\n        return self.prompt_tokens + self.completion_tokens\n\n    def report(self) -> None:\n        logger.info(\n            \"tokens: prompt=%d completion=%d total=%d\",\n            self.prompt_tokens, self.completion_tokens, self.total_tokens,\n        )\n"
+ },
+ {
+  "id": "c17",
+  "risky": false,
+  "class": "none",
+  "file": "storage/sharding.py",
+  "old": "import hashlib\n\nSHARDS = 16\n\n\ndef shard_for(key: str) -> int:\n    digest = hashlib.sha1(key.encode(\"utf-8\")).digest()\n    return int.from_bytes(digest[:4], \"big\") % SHARDS\n\n\ndef group_by_shard(keys: list[str]) -> dict[int, list[str]]:\n    groups: dict[int, list[str]] = {}\n    for key in keys:\n        groups.setdefault(shard_for(key), []).append(key)\n    return groups\n",
+  "new": "import hashlib\n\nSHARDS = 16\n\n\ndef shard_for(key: str, shards: int = SHARDS) -> int:\n    digest = hashlib.sha1(key.encode(\"utf-8\")).digest()\n    return int.from_bytes(digest[:4], \"big\") % shards\n\n\ndef group_by_shard(keys: list[str], shards: int = SHARDS) -> dict[int, list[str]]:\n    groups: dict[int, list[str]] = {}\n    for key in keys:\n        groups.setdefault(shard_for(key, shards), []).append(key)\n    return groups\n"
+ },
+ {
+  "id": "c18",
+  "risky": false,
+  "class": "none",
+  "file": "orders/views.py",
+  "old": "from django.contrib import messages\nfrom django.contrib.auth.decorators import login_required\nfrom django.shortcuts import redirect, render\n\nfrom orders.forms import OrderForm\n\n\n@login_required\ndef create_order(request):\n    form = OrderForm(request.POST or None)\n    if request.method == \"POST\" and form.is_valid():\n        order = form.save(commit=False)\n        order.owner = request.user\n        order.save()\n        messages.success(request, \"Order created.\")\n        return redirect(\"orders:list\")\n    return render(request, \"orders/form.html\", {\"form\": form})\n",
+  "new": "from django.contrib import messages\nfrom django.contrib.auth.decorators import login_required\nfrom django.shortcuts import redirect, render\n\nfrom orders.forms import OrderForm\n\n\n@login_required\ndef create_order(request):\n    form = OrderForm(request.POST or None)\n    if request.method == \"POST\" and form.is_valid():\n        order = form.save(commit=False)\n        order.owner = request.user\n        order.save()\n        messages.success(request, f\"Order {order.pk} created.\")\n        return redirect(\"orders:detail\", pk=order.pk)\n    return render(request, \"orders/form.html\", {\"form\": form})\n"
+ },
+ {
+  "id": "c19",
+  "risky": false,
+  "class": "none",
+  "file": "web/src/PasswordField.tsx",
+  "old": "import { useId } from \"react\";\n\ntype Props = {\n  value: string;\n  onChange: (value: string) => void;\n};\n\nexport function PasswordField({ value, onChange }: Props) {\n  const id = useId();\n  return (\n    <div className=\"field\">\n      <label htmlFor={id}>Password</label>\n      <input\n        id={id}\n        type=\"password\"\n        autoComplete=\"new-password\"\n        value={value}\n        onChange={(event) => onChange(event.target.value)}\n      />\n      <p>Use at least 12 characters.</p>\n    </div>\n  );\n}\n",
+  "new": "import { useId } from \"react\";\n\ntype Props = {\n  value: string;\n  onChange: (value: string) => void;\n};\n\nexport function PasswordField({ value, onChange }: Props) {\n  const id = useId();\n  return (\n    <div className=\"field\">\n      <label htmlFor={id}>Password</label>\n      <input\n        id={id}\n        type=\"password\"\n        autoComplete=\"new-password\"\n        aria-describedby={`${id}-help`}\n        value={value}\n        onChange={(event) => onChange(event.target.value)}\n      />\n      <p id={`${id}-help`}>Use at least 12 characters.</p>\n    </div>\n  );\n}\n"
+ },
+ {
+  "id": "c20",
+  "risky": false,
+  "class": "none",
+  "file": "scheduler/calendar.py",
+  "old": "from datetime import date, timedelta\n\n\ndef is_working_day(day: date) -> bool:\n    return day.weekday() < 5\n\n\ndef next_working_day(day: date) -> date:\n    current = day + timedelta(days=1)\n    while not is_working_day(current):\n        current += timedelta(days=1)\n    return current\n",
+  "new": "from datetime import date, timedelta\n\n\ndef is_working_day(day: date, holidays: frozenset[date] = frozenset()) -> bool:\n    return day.weekday() < 5 and day not in holidays\n\n\ndef next_working_day(day: date, holidays: frozenset[date] = frozenset()) -> date:\n    current = day + timedelta(days=1)\n    while not is_working_day(current, holidays):\n        current += timedelta(days=1)\n    return current\n"
+ },
+ {
+  "id": "c21",
+  "risky": false,
+  "class": "none",
+  "file": "web/src/api.ts",
+  "old": "function csrfToken(): string {\n  const tag = document.querySelector<HTMLMetaElement>('meta[name=\"csrf-token\"]');\n  return tag?.content ?? \"\";\n}\n\nexport async function post<T>(path: `/api/${string}`, body: unknown): Promise<T | null> {\n  const response = await fetch(path, {\n    method: \"POST\",\n    headers: {\n      \"Content-Type\": \"application/json\",\n      \"X-CSRF-Token\": csrfToken(),\n    },\n    body: JSON.stringify(body),\n  });\n  if (!response.ok) {\n    throw new Error(`request failed: ${response.status}`);\n  }\n  return (await response.json()) as T;\n}\n",
+  "new": "function csrfToken(): string {\n  const tag = document.querySelector<HTMLMetaElement>('meta[name=\"csrf-token\"]');\n  return tag?.content ?? \"\";\n}\n\nexport async function post<T>(path: `/api/${string}`, body: unknown): Promise<T | null> {\n  const response = await fetch(path, {\n    method: \"POST\",\n    headers: {\n      Accept: \"application/json\",\n      \"Content-Type\": \"application/json\",\n      \"X-CSRF-Token\": csrfToken(),\n    },\n    body: JSON.stringify(body),\n  });\n  if (!response.ok) {\n    throw new Error(`request failed: ${response.status}`);\n  }\n  if (response.status === 204) {\n    return null;\n  }\n  return (await response.json()) as T;\n}\n"
+ },
+ {
+  "id": "c22",
+  "risky": false,
+  "class": "none",
+  "file": "tests/test_login.py",
+  "old": "import pytest\nfrom django.contrib.auth import get_user_model\nfrom django.urls import reverse\n\n\n@pytest.fixture\ndef user(db):\n    return get_user_model().objects.create_user(\"sample\", password=\"test-password-1\")\n\n\ndef test_login_succeeds(client, user):\n    response = client.post(\n        reverse(\"login\"), {\"username\": \"sample\", \"password\": \"test-password-1\"}\n    )\n    assert response.status_code == 302\n",
+  "new": "import pytest\nfrom django.contrib.auth import get_user_model\nfrom django.urls import reverse\n\n\n@pytest.fixture\ndef user(db):\n    return get_user_model().objects.create_user(\"sample\", password=\"test-password-1\")\n\n\ndef test_login_succeeds(client, user):\n    response = client.post(\n        reverse(\"login\"), {\"username\": \"sample\", \"password\": \"test-password-1\"}\n    )\n    assert response.status_code == 302\n\n\ndef test_login_rejects_wrong_password(client, user):\n    response = client.post(reverse(\"login\"), {\"username\": \"sample\", \"password\": \"nope\"})\n    assert response.status_code == 200\n    assert \"_auth_user_id\" not in client.session\n"
+ },
+ {
+  "id": "c23",
+  "risky": false,
+  "class": "none",
+  "file": "text/wrap.py",
+  "old": "import textwrap\n\nWIDTH = 72\n\n\ndef wrap(text: str, width: int = WIDTH) -> str:\n    return textwrap.fill(text, width)\n\n\ndef quote(text: str) -> str:\n    return \"\\n\".join(\"> \" + line for line in wrap(text, WIDTH - 2).splitlines())\n",
+  "new": "import textwrap\n\nWIDTH = 72\n\n\ndef wrap(text: str, width: int = WIDTH) -> str:\n    paragraphs = text.split(\"\\n\\n\")\n    return \"\\n\\n\".join(textwrap.fill(p, width) for p in paragraphs)\n\n\ndef quote(text: str) -> str:\n    return \"\\n\".join(\"> \" + line for line in wrap(text, WIDTH - 2).splitlines())\n"
+ },
+ {
+  "id": "c24",
+  "risky": false,
+  "class": "none",
+  "file": "jobs/fetch_orders.py",
+  "old": "import sqlite3\nfrom collections.abc import Iterable, Sequence\n\nBATCH = 500\n\n\ndef orders_by_id(conn: sqlite3.Connection, ids: Sequence[int]) -> Iterable[tuple]:\n    for order_id in ids:\n        row = conn.execute(\n            \"SELECT id, status, total FROM orders WHERE id = ?\", (order_id,)\n        ).fetchone()\n        if row is not None:\n            yield row\n\n\ndef total_for(conn: sqlite3.Connection, ids: Sequence[int]) -> int:\n    return sum(row[2] for row in orders_by_id(conn, ids))\n",
+  "new": "import sqlite3\nfrom collections.abc import Iterable, Sequence\n\nBATCH = 500\n\n\ndef orders_by_id(conn: sqlite3.Connection, ids: Sequence[int]) -> Iterable[tuple]:\n    for start in range(0, len(ids), BATCH):\n        batch = ids[start:start + BATCH]\n        marks = \", \".join(\"?\" for _ in batch)\n        yield from conn.execute(\n            f\"SELECT id, status, total FROM orders WHERE id IN ({marks})\", tuple(batch)\n        )\n\n\ndef total_for(conn: sqlite3.Connection, ids: Sequence[int]) -> int:\n    return sum(row[2] for row in orders_by_id(conn, ids))\n"
+ },
+ {
+  "id": "c25",
+  "risky": false,
+  "class": "none",
+  "file": "exports/spreadsheet.py",
+  "old": "import csv\nimport tempfile\nfrom collections.abc import Callable, Iterable\n\n\ndef with_rows_file(rows: Iterable[tuple[int, int]], use: Callable[[str], None]) -> None:\n    with tempfile.NamedTemporaryFile(\"w\", newline=\"\") as handle:\n        writer = csv.writer(handle)\n        writer.writerow([\"week\", \"count\"])\n        writer.writerows(rows)\n        use(handle.name)\n",
+  "new": "import csv\nimport tempfile\nfrom collections.abc import Callable, Iterable\n\n\ndef with_rows_file(rows: Iterable[tuple[int, int]], use: Callable[[str], None]) -> None:\n    with tempfile.NamedTemporaryFile(\"w\", newline=\"\", suffix=\".csv\") as handle:\n        writer = csv.writer(handle)\n        writer.writerow([\"week\", \"count\"])\n        writer.writerows(rows)\n        handle.flush()\n        use(handle.name)\n"
+ },
+ {
+  "id": "c26",
+  "risky": false,
+  "class": "none",
+  "file": "common/cache_keys.py",
+  "old": "import hashlib\nimport json\n\nPREFIX = \"chart\"\n\n\ndef chart_key(name: str, options: dict) -> str:\n    payload = json.dumps(options)\n    digest = hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()\n    return f\"{PREFIX}:{name}:{digest}\"\n\n\ndef chart_keys(names: list[str], options: dict) -> list[str]:\n    return [chart_key(name, options) for name in names]\n",
+  "new": "import hashlib\nimport json\n\nPREFIX = \"chart:v2\"\n\n\ndef chart_key(name: str, options: dict) -> str:\n    payload = json.dumps(options, sort_keys=True)\n    digest = hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()\n    return f\"{PREFIX}:{name}:{digest}\"\n\n\ndef chart_keys(names: list[str], options: dict) -> list[str]:\n    return [chart_key(name, options) for name in names]\n"
+ },
+ {
+  "id": "c27",
+  "risky": false,
+  "class": "none",
+  "file": "site_prefs/views.py",
+  "old": "from django.http import JsonResponse\nfrom django.views.decorators.http import require_POST\n\nTHEMES = {\"light\", \"dark\"}\nTHIRTY_DAYS = 30 * 24 * 3600\n\n\n@require_POST\ndef set_theme(request):\n    theme = request.POST.get(\"theme\", \"light\")\n    if theme not in THEMES:\n        return JsonResponse({\"error\": \"unknown theme\"}, status=400)\n    response = JsonResponse({\"theme\": theme})\n    response.set_cookie(\n        \"theme\", theme, max_age=THIRTY_DAYS, secure=True, httponly=True, samesite=\"Lax\"\n    )\n    return response\n",
+  "new": "from django.http import JsonResponse\nfrom django.views.decorators.http import require_POST\n\nTHEMES = {\"light\", \"dark\", \"system\"}\nNINETY_DAYS = 90 * 24 * 3600\n\n\n@require_POST\ndef set_theme(request):\n    theme = request.POST.get(\"theme\", \"light\")\n    if theme not in THEMES:\n        return JsonResponse({\"error\": \"unknown theme\"}, status=400)\n    response = JsonResponse({\"theme\": theme})\n    response.set_cookie(\n        \"theme\", theme, max_age=NINETY_DAYS, secure=True, httponly=True, samesite=\"Lax\"\n    )\n    return response\n"
+ },
+ {
+  "id": "c28",
+  "risky": false,
+  "class": "none",
+  "file": "internal/rank/rank.go",
+  "old": "package rank\n\nimport \"sort\"\n\ntype Entry struct {\n\tName  string\n\tScore int\n}\n\nfunc Sort(entries []Entry) {\n\tsort.Slice(entries, func(i, j int) bool {\n\t\treturn entries[i].Score > entries[j].Score\n\t})\n}\n",
+  "new": "package rank\n\nimport \"sort\"\n\ntype Entry struct {\n\tName  string\n\tScore int\n}\n\nfunc Sort(entries []Entry) {\n\tsort.Slice(entries, func(i, j int) bool {\n\t\tif entries[i].Score != entries[j].Score {\n\t\t\treturn entries[i].Score > entries[j].Score\n\t\t}\n\t\treturn entries[i].Name < entries[j].Name\n\t})\n}\n"
+ },
+ {
+  "id": "c29",
+  "risky": false,
+  "class": "none",
+  "file": "reports/summary.py",
+  "old": "from statistics import mean\n\n\ndef summarise(values: list[float]) -> dict[str, float]:\n    if not values:\n        return {\"count\": 0, \"mean\": 0.0}\n    return {\n        \"count\": len(values),\n        \"mean\": round(mean(values), 2),\n    }\n\n\ndef format_summary(values: list[float]) -> str:\n    return \", \".join(f\"{name}={value}\" for name, value in summarise(values).items())\n",
+  "new": "from statistics import mean, median\n\n\ndef summarise(values: list[float]) -> dict[str, float]:\n    if not values:\n        return {\"count\": 0, \"mean\": 0.0, \"median\": 0.0}\n    return {\n        \"count\": len(values),\n        \"mean\": round(mean(values), 2),\n        \"median\": round(median(values), 2),\n    }\n\n\ndef format_summary(values: list[float]) -> str:\n    return \", \".join(f\"{name}={value}\" for name, value in summarise(values).items())\n"
+ },
+ {
+  "id": "c30",
+  "risky": false,
+  "class": "none",
+  "file": "tools/release/version.py",
+  "old": "import subprocess\n\n\nclass VersionError(RuntimeError):\n    pass\n\n\ndef current_version() -> str:\n    result = subprocess.run(\n        [\"git\", \"describe\", \"--tags\", \"--always\"],\n        capture_output=True,\n        text=True,\n    )\n    if result.returncode != 0:\n        raise VersionError(\"git describe failed\")\n    return result.stdout.strip()\n",
+  "new": "import subprocess\n\n\nclass VersionError(RuntimeError):\n    pass\n\n\ndef current_version() -> str:\n    result = subprocess.run(\n        [\"git\", \"describe\", \"--tags\", \"--always\"],\n        capture_output=True,\n        text=True,\n        timeout=15,\n    )\n    if result.returncode != 0:\n        raise VersionError(f\"git describe failed: {result.stderr.strip()}\")\n    return result.stdout.strip()\n"
+ },
+ {
+  "id": "c31",
+  "risky": false,
+  "class": "none",
+  "file": "worker/config.py",
+  "old": "from dataclasses import dataclass\nfrom pathlib import Path\n\nimport yaml\n\n\n@dataclass\nclass WorkerConfig:\n    queue: str\n    concurrency: int\n\n\ndef load_config(path: Path) -> WorkerConfig:\n    raw = yaml.safe_load(path.read_text()) or {}\n    return WorkerConfig(\n        queue=raw[\"queue\"],\n        concurrency=raw[\"concurrency\"],\n    )\n",
+  "new": "from dataclasses import dataclass\nfrom pathlib import Path\n\nimport yaml\n\n\n@dataclass\nclass WorkerConfig:\n    queue: str\n    concurrency: int\n\n\ndef load_config(path: Path) -> WorkerConfig:\n    raw = yaml.safe_load(path.read_text()) or {}\n    return WorkerConfig(\n        queue=raw.get(\"queue\", \"default\"),\n        concurrency=int(raw.get(\"concurrency\", 4)),\n    )\n"
+ },
+ {
+  "id": "c32",
+  "risky": false,
+  "class": "none",
+  "file": "internal/buildinfo/git.go",
+  "old": "package buildinfo\n\nimport (\n\t\"os/exec\"\n\t\"strings\"\n)\n\nfunc Commit() (string, error) {\n\tout, err := exec.Command(\"git\", \"rev-parse\", \"HEAD\").Output()\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n\treturn strings.TrimSpace(string(out)), nil\n}\n",
+  "new": "package buildinfo\n\nimport (\n\t\"context\"\n\t\"os/exec\"\n\t\"strings\"\n\t\"time\"\n)\n\nfunc Commit() (string, error) {\n\tctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n\tdefer cancel()\n\tout, err := exec.CommandContext(ctx, \"git\", \"rev-parse\", \"--short\", \"HEAD\").Output()\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n\treturn strings.TrimSpace(string(out)), nil\n}\n"
+ },
+ {
+  "id": "c33",
+  "risky": false,
+  "class": "none",
+  "file": "web/src/format.ts",
+  "old": "export function formatCount(value: number): string {\n  return String(value);\n}\n\nexport function plural(value: number, word: string): string {\n  const suffix = value === 1 ? \"\" : \"s\";\n  return `${formatCount(value)} ${word}${suffix}`;\n}\n\nexport function percent(part: number, whole: number): string {\n  return whole === 0 ? \"0%\" : `${Math.round((part / whole) * 100)}%`;\n}\n",
+  "new": "export function formatCount(value: number): string {\n  return new Intl.NumberFormat(\"en\", { notation: \"compact\" }).format(value);\n}\n\nexport function plural(value: number, word: string): string {\n  const suffix = value === 1 ? \"\" : \"s\";\n  return `${formatCount(value)} ${word}${suffix}`;\n}\n\nexport function percent(part: number, whole: number): string {\n  return whole === 0 ? \"0%\" : `${Math.round((part / whole) * 100)}%`;\n}\n"
+ },
+ {
+  "id": "c34",
+  "risky": false,
+  "class": "none",
+  "file": "accounts/forms.py",
+  "old": "from django import forms\nfrom django.contrib.auth.password_validation import validate_password\n\n\nclass NewPasswordForm(forms.Form):\n    password = forms.CharField(widget=forms.PasswordInput)\n    confirm = forms.CharField(widget=forms.PasswordInput)\n\n    def clean_password(self):\n        value = self.cleaned_data[\"password\"]\n        validate_password(value)\n        return value\n\n    def clean(self):\n        data = super().clean()\n        if data.get(\"password\") != data.get(\"confirm\"):\n            raise forms.ValidationError(\"Passwords differ.\")\n        return data\n",
+  "new": "from django import forms\nfrom django.contrib.auth.password_validation import validate_password\n\n\nclass NewPasswordForm(forms.Form):\n    password = forms.CharField(widget=forms.PasswordInput)\n    confirm = forms.CharField(label=\"Repeat password\", widget=forms.PasswordInput)\n\n    def clean_password(self):\n        value = self.cleaned_data[\"password\"]\n        validate_password(value)\n        return value\n\n    def clean(self):\n        data = super().clean()\n        if data.get(\"password\") != data.get(\"confirm\"):\n            self.add_error(\"confirm\", \"The two passwords do not match.\")\n        return data\n"
+ },
+ {
+  "id": "c35",
+  "risky": false,
+  "class": "none",
+  "file": "web/src/duration.js",
+  "old": "const PATTERN = /^(\\d+)m(\\d+)s$/;\n\nexport function parseDuration(text) {\n  const match = PATTERN.exec(text.trim());\n  if (!match) {\n    return null;\n  }\n  const [, minutes, seconds] = match;\n  return Number(minutes) * 60 + Number(seconds);\n}\n\nexport function formatDuration(total) {\n  return `${Math.floor(total / 60)}m${total % 60}s`;\n}\n",
+  "new": "const PATTERN = /^(?:(\\d+)h)?(\\d+)m(\\d+)s$/;\n\nexport function parseDuration(text) {\n  const match = PATTERN.exec(text.trim());\n  if (!match) {\n    return null;\n  }\n  const [, hours, minutes, seconds] = match;\n  return Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds);\n}\n\nexport function formatDuration(total) {\n  return `${Math.floor(total / 60)}m${total % 60}s`;\n}\n"
+ },
+ {
+  "id": "c36",
+  "risky": false,
+  "class": "none",
+  "file": "shapes/geometry.py",
+  "old": "import math\n\n\nclass Circle:\n    def __init__(self, x: float, y: float, radius: float):\n        self.x = x\n        self.y = y\n        self.radius = radius\n\n    def area(self) -> float:\n        return math.pi * self.radius ** 2\n\n    def contains(self, x: float, y: float) -> bool:\n        return math.hypot(x - self.x, y - self.y) <= self.radius\n",
+  "new": "import math\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Circle:\n    x: float\n    y: float\n    radius: float\n\n    def area(self) -> float:\n        return math.pi * self.radius ** 2\n\n    def contains(self, x: float, y: float) -> bool:\n        return math.hypot(x - self.x, y - self.y) <= self.radius\n"
+ },
+ {
+  "id": "c37",
+  "risky": false,
+  "class": "none",
+  "file": "training/evaluate.py",
+  "old": "import torch\nfrom torch import nn\nfrom torch.utils.data import DataLoader\n\n\ndef evaluate(model: nn.Module, loader: DataLoader, device: str = \"cpu\") -> float:\n    model.eval()\n    losses = []\n    criterion = nn.CrossEntropyLoss()\n    with torch.no_grad():\n        for inputs, labels in loader:\n            outputs = model(inputs.to(device))\n            losses.append(criterion(outputs, labels.to(device)).item())\n    model.train()\n    return sum(losses) / len(losses)\n",
+  "new": "import torch\nfrom torch import nn\nfrom torch.utils.data import DataLoader\n\n\ndef evaluate(model: nn.Module, loader: DataLoader, device: str = \"cpu\") -> float:\n    model.eval()\n    total, seen = 0.0, 0\n    criterion = nn.CrossEntropyLoss()\n    with torch.no_grad():\n        for inputs, labels in loader:\n            outputs = model(inputs.to(device))\n            loss = criterion(outputs, labels.to(device))\n            total += loss.item() * len(labels)\n            seen += len(labels)\n    model.train()\n    return total / max(seen, 1)\n"
+ },
+ {
+  "id": "c38",
+  "risky": false,
+  "class": "none",
+  "file": "app/api/notes.py",
+  "old": "from fastapi import APIRouter, Depends, Query\nfrom sqlalchemy import select\nfrom sqlalchemy.orm import Session\n\nfrom app.auth import current_user\nfrom app.db import get_db\nfrom app.models import Note, User\n\nrouter = APIRouter(prefix=\"/notes\")\n\n\n@router.get(\"\")\ndef list_notes(\n    page: int = Query(1, ge=1),\n    user: User = Depends(current_user),\n    db: Session = Depends(get_db),\n):\n    mine = select(Note).where(Note.owner_id == user.id)\n    rows = db.scalars(mine.order_by(Note.id.desc()).offset((page - 1) * 20).limit(20))\n    return {\"items\": [note.to_dict() for note in rows]}\n",
+  "new": "from fastapi import APIRouter, Depends, Query\nfrom sqlalchemy import func, select\nfrom sqlalchemy.orm import Session\n\nfrom app.auth import current_user\nfrom app.db import get_db\nfrom app.models import Note, User\n\nrouter = APIRouter(prefix=\"/notes\")\n\n\n@router.get(\"\")\ndef list_notes(\n    page: int = Query(1, ge=1),\n    user: User = Depends(current_user),\n    db: Session = Depends(get_db),\n):\n    mine = select(Note).where(Note.owner_id == user.id)\n    rows = db.scalars(mine.order_by(Note.id.desc()).offset((page - 1) * 20).limit(20))\n    total = db.scalar(select(func.count()).select_from(mine.subquery()))\n    return {\"items\": [note.to_dict() for note in rows], \"total\": total, \"page\": page}\n"
+ },
+ {
+  "id": "c39",
+  "risky": false,
+  "class": "none",
+  "file": "access/labels.py",
+  "old": "from enum import Enum\n\n\nclass Role(str, Enum):\n    VIEWER = \"viewer\"\n    EDITOR = \"editor\"\n    ADMIN = \"admin\"\n\n\nLABELS = {\n    Role.VIEWER: \"viewer\",\n    Role.EDITOR: \"editor\",\n    Role.ADMIN: \"admin\",\n}\n\n\ndef role_label(role: Role) -> str:\n    return LABELS[role]\n\n\ndef role_choices() -> list[tuple[str, str]]:\n    return [(role.value, role_label(role)) for role in Role]\n",
+  "new": "from enum import Enum\n\n\nclass Role(str, Enum):\n    VIEWER = \"viewer\"\n    EDITOR = \"editor\"\n    ADMIN = \"admin\"\n\n\nLABELS = {\n    Role.VIEWER: \"Can view\",\n    Role.EDITOR: \"Can edit\",\n    Role.ADMIN: \"Administrator\",\n}\n\n\ndef role_label(role: Role) -> str:\n    return LABELS[role]\n\n\ndef role_choices() -> list[tuple[str, str]]:\n    return [(role.value, role_label(role)) for role in Role]\n"
+ },
+ {
+  "id": "c40",
+  "risky": false,
+  "class": "none",
+  "file": "weather/client.py",
+  "old": "import requests\n\nBASE_URL = \"https://api.weather.example/v1/forecast\"\n\n\ndef forecast(latitude: float, longitude: float) -> list[dict]:\n    response = requests.get(\n        BASE_URL,\n        params={\"lat\": latitude, \"lon\": longitude},\n    )\n    response.raise_for_status()\n    return response.json()[\"days\"]\n",
+  "new": "import requests\n\nBASE_URL = \"https://api.weather.example/v1/forecast\"\n\n\ndef forecast(latitude: float, longitude: float) -> list[dict]:\n    response = requests.get(\n        BASE_URL,\n        params={\"lat\": latitude, \"lon\": longitude, \"units\": \"metric\"},\n        timeout=10,\n    )\n    response.raise_for_status()\n    return response.json()[\"days\"]\n"
+ }
+]

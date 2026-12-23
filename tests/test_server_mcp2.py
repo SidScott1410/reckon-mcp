@@ -134,8 +134,10 @@ def test_the_delegation_rule_has_its_trigger_its_exceptions_and_no_small_fix_loo
 @pytest.mark.parametrize("text", [server.INSTRUCTIONS, SKILL], ids=["instructions", "skill"])
 def test_both_texts_say_to_conclude_after_solved_and_to_judge_flags(text):
     flat = " ".join(text.replace("Don't", "Do not").replace("don't", "do not").split())
-    assert "Inspect the diff (`git diff`) once" in flat and "then conclude" in flat
-    assert "Do not rewrite a passing fix, and do not run the entire test suite, unless the diff shows" in flat
+    flat = flat.replace("do not", "Do not")
+    assert "is the whole change" in flat and "once" in flat
+    assert "conclude in that same reply. Do not re-run the tests" in flat and "one sentence" in flat
+    assert "Do not rewrite a passing fix, and Do not run the entire test suite, unless the diff shows" in flat
     assert "needs_review" in flat and "`flags`" in flat and "tell the user what was flagged" in flat
 
 

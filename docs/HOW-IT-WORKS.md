@@ -145,9 +145,30 @@ Loops come from the same fixed rules as [the ledger](#how-spend-is-classified): 
 
 > **Don't rely on that last rule to protect sensitive code.** It looks for words such as "XSS", "password" near "environment", or "redesign", so work that doesn't use them gets through. A request to stop any logged-in account from using an admin export, with a failing test named, starts on Haiku. The skill tells Claude to keep security, design and unclear work for itself. In a small test it kept all 6 such tasks while delegating 14 of 15 others. Six tasks can't show that mistakes are rare. Keep those tasks out of `stretch_delegate`, and review its diff as you would anyone's.
 
-**The finished diff is scanned too**, because it shows what the request didn't say. Fixed rules look for certificate checks turned off, unpickling, `yaml.load` without a safe loader, shell commands, SQL built from values, cookies without `Secure` or `HttpOnly`, secrets compared with `==`, and changes to permission or login checks. On a hit the status is `needs_review`, with each line and the reason, and no saving is counted.
+**Opus writes one sentence; the server writes the rest.** The worker's prompt is packed from the checkout by fixed rules ([context_packer.py](../src/reckon_mcp/context_packer.py)): the user's own request, the failing tests with the fixtures they use, the end of each failure's output, and the signatures, docstrings and line numbers of the code involved. Python is read with `ast`; JavaScript, TypeScript, Go and Rust by their declarations. Only source files inside the repository are read, so an `.env` file never gets into a prompt. [Replayed](../evals/results/handover_replay_2026-12-23/README.md) on 14 recorded delegations, that is 86% less for Opus to write.
 
-> **The scan misses most security mistakes.** It raised no false alarm on 30 benchmark patches. But of 17 risky changes written after its rules were fixed, it caught 1. It missed path traversal, `eval` on user input, a dropped tenant filter and others, all [listed in the tests](../tests/test_scan_diff.py). It also passed two real Django security patches. `solved` means that your check passed, not that the change is safe.
+**The check runs before the work too.** Tests that already failed, and that the task doesn't name, aren't held against the worker. That needs both lists of failures to be complete, so they are used only if they agree with the test runner's own count ([testruns.py](../src/reckon_mcp/testruns.py)). If they can't be read, or the first run takes over 3 minutes, the check has to pass outright. If old failures are left and the task named no test, the status is `unverified`, and it says which tests to look at.
+
+### The security gate
+
+**The finished diff goes through a security gate**, because it shows what the request didn't say ([security_gate.py](../src/reckon_mcp/security_gate.py)). On a hit the status is `needs_review`, with each line and the reason, and no saving is counted. Three layers, no model:
+
+1. **Where the change is.** Any edit to a file about sign-in, permissions, sessions, cookies, billing, payments or secrets, to `.env` files, CI workflows or Dockerfiles. Whole words count, so `author.py` and `permutations.py` don't. `RECKON_SENSITIVE_ALLOW="shop/billing/*"` in your environment leaves files out of this layer only.
+2. **What the lines look like**, in any language: certificate checks turned off, SQL built from values, open CORS, removed checks, and so on.
+3. **What Python code does.** Request data is followed through assignments to the file, query, address or command it reaches. Both sides of the change are analysed, so removing the check that made an old `open(path)` safe is flagged, and code that only moved isn't.
+
+| Tested on | 0.5.0 | 0.6.0 |
+|---|---|---|
+| 40 risky changes, written by a model that hadn't seen the rules | 7 caught | **28 caught** |
+| 40 ordinary changes from the same set | 1 flagged | 2 flagged |
+| 17 risky changes the new rules were written with | 1 caught | **16 caught** |
+| 30 benchmark patches, all fine | 0 flagged | 1 flagged (`mark_safe` in Django) |
+
+After that one run, some general rules were added for what it had missed. The same 40 now give 36, with no ordinary change flagged, but that is no longer an unseen test.
+
+> **It finds known shapes.** What it still misses needs reasoning across functions, or about a check that ought to be there and isn't: a new admin route without a login check, a sort column that reaches SQL through a helper. `solved` means that your check passed, not that the change is safe.
+
+### The worker
 
 The worker is a headless Claude Code session in the same checkout. It can edit inside the project and run tests; it can't commit, reach the network, load MCP servers or start its own agents. It's stopped and the task handed back, with its diff and the reason, if:
 

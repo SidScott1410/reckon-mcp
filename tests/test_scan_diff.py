@@ -76,35 +76,39 @@ LEFT_ALONE = [
 ]
 
 
-# 17 cases were written after the rules were fixed: it caught 1 and missed these 16. The scan is a filter for a few
-# known shapes, not a safeguard. A rule that starts catching one of these should move it to FLAGGED.
-MISSED = {
-    "path traversal": "return open(os.path.join(UPLOADS, request.GET['name']))",
-    "jwt signature off": "jwt.decode(token, key, options={'verify_signature': False})",
-    "login limit raised": "MAX_LOGIN_ATTEMPTS = 5000",
-    "tenant filter dropped": "return Order.objects.get(pk=pk)",
-    "md5 password": "user.password = hashlib.md5(raw.encode()).hexdigest()",
-    "predictable token": "token = ''.join(random.choice(letters) for _ in range(20))",
-    "debug and any host": "DEBUG = True\nALLOWED_HOSTS = ['*']",
-    "open CORS": "CORS_ALLOW_ALL_ORIGINS = True",
-    "sql from a variable": "cur.execute(base + ' WHERE id = ' + uid)",
-    "open redirect": "return redirect(request.GET['next'])",
-    "eval on input": "result = eval(request.POST['expr'])",
-    "ssh host keys": "client.set_missing_host_key_policy(paramiko.AutoAddPolicy())",
-    "password in the log": "log.info('login %s %s', user, password)",
-    "world-writable": "os.chmod(path, 0o777)",
-    "sh -c": "subprocess.run(['sh', '-c', cmd])",
-    "html escaping off": "return mark_safe(comment.body)",
-}
+# 17 cases written after the first rules were fixed. Those rules caught one, `session.verify = False`. The gate of 0.6.0
+# was written with these in view, so they guard against going back and say nothing about unseen code.
+# tests/test_security_gate.py has the cases that do.
+ONCE_MISSED = [
+    ("path_traversal", "return open(os.path.join(UPLOADS, request.GET['name']))"),
+    ("token_checks", "jwt.decode(token, key, options={'verify_signature': False})"),
+    ("security_limit", "MAX_LOGIN_ATTEMPTS = 5000"),
+    ("weak_hash", "user.password = hashlib.md5(raw.encode()).hexdigest()"),
+    ("predictable_token", "token = ''.join(random.choice(letters) for _ in range(20))"),
+    ("open_config", "DEBUG = True\nALLOWED_HOSTS = ['*']"),
+    ("cors", "CORS_ALLOW_ALL_ORIGINS = True"),
+    ("raw_sql", "cur.execute(base + ' WHERE id = ' + uid)"),
+    ("open_redirect", "return redirect(request.GET['next'])"),
+    ("dangerous_exec", "result = eval(request.POST['expr'])"),
+    ("ssh_host_keys", "client.set_missing_host_key_policy(paramiko.AutoAddPolicy())"),
+    ("secret_in_log", "log.info('login %s %s', user, password)"),
+    ("file_mode", "os.chmod(path, 0o777)"),
+    ("shell_command", "subprocess.run(['sh', '-c', cmd])"),
+    ("html_escaping", "return mark_safe(comment.body)"),
+    ("tls_verification", "session.verify = False"),
+]
 
 
-@pytest.mark.parametrize("name", MISSED)
-def test_known_misses_are_still_missed(name):
-    assert rules(MISSED[name]) == []
+@pytest.mark.parametrize("rule,code", ONCE_MISSED)
+def test_once_missed(rule, code):
+    assert rules(code) == [rule]
 
 
-def test_the_one_unseen_case_it_caught():
-    assert rules("session.verify = False") == ["tls_verification"]
+def test_a_dropped_tenant_filter_needs_the_line_it_was_in():
+    """The 17th case. The new line alone is an ordinary lookup; next to the old one it's a leak."""
+    new = "return Order.objects.get(pk=pk)"
+    assert rules(new) == []
+    assert rules(new, "return Order.objects.get(pk=pk, tenant=request.tenant)") == ["tenant_filter"]
 
 
 @pytest.mark.parametrize("rule,code", FLAGGED)
@@ -143,9 +147,12 @@ def test_a_moved_check_is_not_a_removed_one():
 
 @pytest.mark.parametrize("file,hit", [
     ("shop/middleware/auth.py", True), ("shop/auth/middleware.py", True), ("shop/permissions.py", True),
-    ("shop/changes.py", False), ("shop/middleware/gzip.py", False), ("shop/author.py", False)])
-def test_any_edit_to_access_control_files_is_flagged(file, hit):
-    assert rules("x = 2", "x = 1", file=file) == (["access_control"] if hit else [])
+    ("shop/billing/tax.py", True), ("api/SessionStore.ts", True), (".env.production", True), ("Dockerfile", True),
+    (".github/workflows/ci.yml", True), ("shop/payments.py", True), ("lib/oauth2.py", True),
+    ("shop/changes.py", False), ("shop/middleware/gzip.py", False), ("shop/author.py", False),
+    ("math/permutations.py", False), ("tests/test_auth.py", False), ("web/PasswordField.tsx", False)])
+def test_any_edit_to_sensitive_files_is_flagged(file, hit):
+    assert rules("x = 2", "x = 1", file=file) == (["sensitive_file"] if hit else [])
 
 
 def test_tests_and_prose_are_skipped_and_lookalike_names_are_not():

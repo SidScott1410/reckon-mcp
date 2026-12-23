@@ -36,6 +36,7 @@ import swe_gate as gate  # noqa: E402
 
 import reckon_mcp  # noqa: E402
 from reckon_mcp import stretcher  # noqa: E402
+from reckon_mcp.context_packer import semantic_diff  # noqa: E402
 from reckon_mcp.healer import full_suite  # noqa: E402
 from reckon_mcp.ledger import _is_test, _runs_tests, parse_transcript  # noqa: E402
 
@@ -188,10 +189,15 @@ def by_file(diff: str) -> dict[str, str]:
 def changed_since(box: Path, got: dict) -> dict[str, list[str]]:
     """The files that aren't as the worker left them, compared with the diff the tool returned. The tool cuts a long
     diff short, so its last file is compared only as far as it goes."""
-    worker = by_file(got["diff"])
-    now = by_file(stretcher.diff(box, got["restore_tree"], stretcher.snapshot(box, None)))
+    worker = by_file(semantic_diff(got["diff"]))  # what the tool returns since 0.6.0; a full diff becomes the same
+    now = by_file(semantic_diff(stretcher.diff(box, got["restore_tree"], stretcher.snapshot(box, None))))
     cut = list(worker)[-1:] if len(got["diff"]) >= stretcher.DIFF_CHARS else []
-    same = {f for f, text in worker.items() if now.get(f) == text or (f in cut and now.get(f, "").startswith(text))}
+
+    def edits(text: str) -> str:  # a hunk that was cut counts its lines differently
+        return "\n".join(x for x in text.splitlines() if x[:1] in ("+", "-"))
+
+    same = {f for f, text in worker.items()
+            if now.get(f) == text or (f in cut and edits(now.get(f, "")).startswith(edits(text)))}
 
     def name(header: str) -> str:
         return header.rsplit(" b/", 1)[-1]

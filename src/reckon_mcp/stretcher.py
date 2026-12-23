@@ -8,9 +8,13 @@
   3. The worker is stopped, and the task handed back, on any of: two flat edit-test cycles, an edit that was rolled
      back, a reported ambiguity, a cap (turns, dollars, time or prompt size), an edit to an existing test, or a
      final check that doesn't pass.
-  4. The check is run here, not by the worker, so "solved" never rests on the worker's word.
-  5. The finished diff is scanned for security-sensitive lines (scan_diff). A hit turns "solved" into "needs_review",
+  4. The check is run here, not by the worker, so "solved" never rests on the worker's word. It's run before the work
+     too, so tests that already failed for reasons of their own aren't held against the worker (testruns.py).
+  5. The finished diff goes through the security gate (security_gate.py). A hit turns "solved" into "needs_review",
      and the saving isn't counted: a passing test says nothing about `verify=False`.
+
+The caller gives one sentence, the files and the check; the worker's prompt is put together from the checkout by fixed
+rules (context_packer.py). What comes back is made to be judged in one reply: the test delta and the whole change.
 
 On a hand-back the files stay as the worker left them, unless the caller asked for them to be put back
 (restore_on_handback). Either way the result carries the diff, the reason, and a git tree holding the state from
@@ -39,13 +43,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import delegations
+from . import context_packer, delegations
 from .delegations import usd as _usd
 from .hooks import connect, state_dir
 from .ledger import Trajectory, _result_text, classify, default_transcript_dir, parse_records, parse_transcript
 from .plateau import EDIT_TOOLS, PlateauTracker, edited_path, is_test_file
 from .pricing import LONG_PROMPT, lookup, usage_cost_usd
 from .router import MODEL, TierDecision, classify_task_tier
+from .security_gate import Flag, scan_diff, scan_trees
+from .testruns import Delta, TestRun, delta, named
 
 try:
     import fcntl
@@ -63,24 +69,30 @@ BLOCKED = "STRETCH_BLOCKED:"
 BASELINE = MODEL["opus"]
 WORKER_ENV = "RECKON_STRETCH_WORKER"
 CHECK_TIMEOUT_S = 600
+BASELINE_TIMEOUT_S = 180  # a slower check is run once only, after the work, and then has to pass outright
 GRACE_S = 5.0  # for a process group to end by itself before it's killed
 MAX_UNTRACKED_MB = 50
 DIFF_CHARS = 20_000
 MAX_FLAGS = 30  # shown; all of them count
 NEXT = {
-    "solved": "The check passed. Inspect the diff (`git diff`) once to confirm that the patch is clean and minimal, "
-              "then conclude. Do not rewrite a passing fix, and do not run the entire test suite, unless the diff "
-              "shows a concrete defect.",
+    "solved": "Conclude in this reply. The server ran the check after the worker finished: `tests` has the result, "
+              "with no new failures. `diff` is the whole change, so inspect it here once, without `git diff`. If it is "
+              "clean and minimal, tell the user it's done. Do not re-run the tests, do not rewrite a passing fix, and "
+              "do not run the entire test suite, unless the diff shows a concrete defect.",
     "needs_review": "The patch has security-sensitive lines, in `flags`. Judge each one: keep it if it's right, and "
                     "fix only what's wrong. Tell the user what was flagged. That nothing else is flagged doesn't "
                     "make it safe.",
     "unverified": "Nothing checked this. Review the diff and test it before you build on it.",
+    "undecided": "The worker finished, but the check can't settle it: `tests` says why. Look only at the tests it "
+                 "lists, and decide whether they belong to the task.",
 }
 
 SLOW_SUITE_GUARDRAIL = ("Run only the tests that cover what you change, by file or by name. Don't run the full "
                         "test suite.")
 SYSTEM = f"""You are working on one bounded task for another engineer, who will check the result.
 - {SLOW_SUITE_GUARDRAIL}
+- The failing tests, their output and the code they use were read from this checkout just now. Start from them instead \
+of searching.
 - Don't edit existing tests.
 - Stay inside the task: no refactoring, renaming or clean-up that it doesn't ask for.
 - If the task is ambiguous, needs a design decision, or turns out larger than described, stop. Don't guess. End \
@@ -512,160 +524,6 @@ def _account(run: WorkerRun, result: dict, watcher: Watcher | None) -> None:
         run.cost_usd, run.cost_source = sum(t.cost_usd or 0.0 for t in turns), "transcript"
 
 
-# ---------------------------------------------------------------- scanning the finished diff
-
-
-@dataclass
-class Flag:
-    """One changed line that a person or the main model should judge before the work is accepted."""
-    rule: str
-    reason: str
-    file: str
-    line: int  # in the new file, or in the old one for a removed line
-    text: str  # with its leading + or -
-
-
-@dataclass
-class _Side:
-    """One side of a hunk: the lines of the file as they are after the change, or as they were before it."""
-    lines: list[tuple[int, str, bool]] = field(default_factory=list)  # (number, text, was it changed?)
-
-
-_PROSE = re.compile(r"\.(?:md|rst|txt|adoc|po|pot)$|(?:^|/)(?:LICENSE|AUTHORS|CHANGES|CHANGELOG)$", re.I)
-_COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*[\s/])")
-_ARGS = r"\((?:[^()]|\([^()]*\))*\)"  # a call's arguments, over as many lines as they take
-_SQL = (r"\s*(?:(?-i:SELECT)\s[^\"']{1,300}?\sFROM\s|SELECT\s+[\w.*]+(?:\s*,\s*[\w.*]+)*\s+FROM\s"  # not English prose
-        r"|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|DROP\s+TABLE\s|ALTER\s+TABLE\s)")
-_QUOTE = r"\"\"\"|'''|[\"']"
-_BODY = r"(?:(?!(?P=q)).)*?"  # the rest of a string that began with the quote q
-_NEXT = rf"(?:\s*(?P=q){_BODY}(?P=q))*\s*"  # strings written right after it, which Python joins
-_SECRETISH = r"(?:hexdigest\(\)|\w*(?:hmac|digest|csrf_?token|api_?key|password_hash)\w*" \
-             r"|(?:expected|received|provided|computed|request|header)_?sig(?:nature)?)"
-
-# (rule, what to tell the reviewer, pattern). Precise on purpose: a false alarm costs a review and the saving.
-_SENSITIVE: list[tuple[str, str, re.Pattern]] = [
-    ("tls_verification", "turns off certificate or host name checks", re.compile(
-        r"\bverify(?:_ssl|_certs)?\s*=\s*False\b|\b_create_unverified_context\b|\bCERT_NONE\b"
-        r"|\bcheck_hostname\s*=\s*False\b|\brejectUnauthorized\s*:\s*false\b|\bInsecureSkipVerify\s*:\s*true\b")),
-    ("unpickling", "loading a pickle can run code hidden in the data", re.compile(
-        r"\b(?:c?[pP]ickle|_pickle|cloudpickle|dill|marshal)\.(?:loads?|Unpickler)\b"
-        r"|\bfrom\s+(?:c?[pP]ickle|_pickle|cloudpickle|dill|marshal)\s+import\s[^\n]*\b(?:loads?|Unpickler)\b")),
-    ("unsafe_yaml", "yaml.load without a safe loader can build any Python object", re.compile(
-        rf"\byaml\.load(?:_all)?\s*(?!\((?:[^()]|{_ARGS})*SafeLoader)(?:{_ARGS}|\()|\byaml\.unsafe_load(?:_all)?\b")),
-    ("shell_command", "runs a command through a shell", re.compile(
-        r"\bshell\s*=\s*True\b|\bos\.(?:system|popen)\s*\(|\bcreate_subprocess_shell\s*\(")),
-    ("raw_sql", "builds SQL by putting values into the text", re.compile(
-        rf"\b(?:f|rf|fr)(?P<q>{_QUOTE}){_SQL}{_BODY}\{{", re.I | re.S)),
-    ("raw_sql", "builds SQL by putting values into the text", re.compile(
-        rf"(?P<q>{_QUOTE}){_SQL}{_BODY}(?P=q){_NEXT}(?:%\s*[\w(]|\+\s*\w|\.format\s*\(|(?:f|rf|fr)(?P=q){_BODY}\{{)",
-        re.I | re.S)),
-    ("cookie_flags", "sends a cookie without its Secure or HttpOnly protection", re.compile(
-        r"\b(?:http_?only|secure)\s*[=:]\s*false\b|\b\w+_COOKIE_(?:SECURE|HTTPONLY)\s*=\s*False\b", re.I)),
-    ("secret_comparison", "compares a secret with == or !=, which leaks it through timing; use hmac.compare_digest",
-     re.compile(rf"\b{_SECRETISH}\s*[!=]=(?!\s*(?:None|\d|[\"']{{2}}))|[!=]=\s*(?:\w+\.)*{_SECRETISH}", re.I)),
-    ("access_control", "changes who is allowed in", re.compile(
-        r"@(?:\w+\.)*(?:login_required|permission_required|user_passes_test|staff_member_required|csrf_exempt"
-        r"|csrf_protect|requires_auth|roles_required)\b|\b(?:permission_classes|authentication_classes)\s*="
-        r"|\.(?:has_perms?|has_object_permission|has_module_perms)\s*\(|\b(?:IsAuthenticated|IsAdminUser|AllowAny)\b"
-        r"|\bif\b[^\n]*\.is_(?:authenticated|superuser|staff)\b"
-        r"|[\"'][\w.]*(?:Authentication|Csrf|Session|Security)\w*Middleware[\"']")),
-]
-# a protection that was there before and isn't any more
-_PROTECTION: list[tuple[str, str, re.Pattern]] = [
-    ("access_control", "removes a permission or login check", _SENSITIVE[-1][2]),
-    ("cookie_flags", "removes a cookie's Secure or HttpOnly protection", re.compile(
-        r"\b(?:http_?only|secure)\s*[=:]\s*true\b|\b\w+_COOKIE_(?:SECURE|HTTPONLY)\s*=\s*True\b", re.I)),
-    ("secret_comparison", "removes a constant-time comparison", re.compile(r"\bcompare_digest\s*\(")),
-]
-_ACCESS_PATH = re.compile(
-    r"(?:^|/)(?:middleware/[^/]*(?:auth|permission|csrf|session|security)[^/]*"
-    r"|[^/]*(?:auth|permission|csrf|session|security)[^/]*/middleware|[^/]*(?:auth|permission|csrf)\w*_middleware"
-    r"|permissions|authorization|authentication)\.\w+$", re.I)
-
-
-def _hunks(patch: str) -> list[tuple[str, _Side, _Side]]:
-    """(file, before, after) per hunk. The counts in @@ say where a hunk ends, so a changed line that itself starts
-    with +++ or --- isn't taken for a header."""
-    out: list[tuple[str, _Side, _Side]] = []
-    old_file = file = ""
-    a = b = left_a = left_b = 0
-    for line in patch.split("\n"):
-        if left_a > 0 or left_b > 0:
-            _, old, new = out[-1]
-            mark, text = line[:1], line[1:]
-            if mark == "\\":
-                continue
-            if mark != "+":
-                old.lines.append((a, text, mark == "-"))
-                a, left_a = a + 1, left_a - 1
-            if mark != "-":
-                new.lines.append((b, text, mark == "+"))
-                b, left_b = b + 1, left_b - 1
-        elif m := re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
-            a, left_a, b, left_b = (int(x) if x is not None else 1 for x in m.groups())
-            out.append((file, _Side(), _Side()))
-        elif line.startswith("--- "):
-            old_file = _name(line[4:])
-        elif line.startswith("+++ "):
-            file = _name(line[4:]) or old_file  # a deleted file keeps its old name
-    return out
-
-
-def _name(raw: str) -> str:
-    raw = raw.rstrip("\t\r").strip('"')
-    return "" if raw == "/dev/null" else raw[2:]
-
-
-def _hits(side: _Side, pattern: re.Pattern) -> list[tuple[int, str]]:
-    """The first changed line of each match. Unchanged lines are read too, so a call split over lines is seen whole;
-    comments aren't."""
-    text, starts = "", []
-    for _, line, _ in side.lines:
-        starts.append(len(text))
-        text += (" " * len(line) if _COMMENT.match(line) else line) + "\n"
-    out = []
-    for m in pattern.finditer(text):
-        for (n, line, changed), start in zip(side.lines, starts, strict=True):
-            if changed and start < m.end() and start + len(line) >= m.start() and line.strip():
-                out.append((n, line))
-                break
-    return out
-
-
-def scan_diff(patch: str) -> list[Flag]:
-    """Security-sensitive lines in a finished diff, by fixed rules. Tests and prose are skipped. It finds known shapes
-    only: a clean result doesn't make a patch safe."""
-    flags: list[Flag] = []
-    seen: set[tuple[str, str, int, str]] = set()
-
-    def add(rule: str, reason: str, file: str, n: int, text: str) -> None:
-        if (key := (rule, file, n, text[:1])) not in seen:
-            seen.add(key)
-            flags.append(Flag(rule, reason, file, n, text[:300]))
-
-    gone: dict[tuple[str, int], list[tuple[int, str]]] = {}
-    kept: dict[tuple[str, int], int] = {}
-    for file, old, new in _hunks(patch):
-        if _PROSE.search(file) or is_existing_test(file, {file}):
-            continue
-        for rule, reason, pattern in _SENSITIVE:
-            for n, line in _hits(new, pattern):
-                add(rule, reason, file, n, "+" + line)
-        for k, (_, _, pattern) in enumerate(_PROTECTION):
-            gone.setdefault((file, k), []).extend(_hits(old, pattern))
-            kept[file, k] = kept.get((file, k), 0) + len(_hits(new, pattern))
-        if _ACCESS_PATH.search(file):
-            sign, n, line = next(((s, n, t) for s, side in (("+", new), ("-", old)) for n, t, c in side.lines
-                                  if c and t.strip() and not _COMMENT.match(t)), ("", 0, ""))
-            if sign:
-                add("access_control", "edits a file that decides who is allowed in", file, n, sign + line)
-    for (file, k), lines in gone.items():
-        if len(lines) > kept[file, k]:  # moved or reworded checks are still there
-            for n, line in lines:
-                add(*_PROTECTION[k][:2], file, n, "-" + line)
-    return flags
-
-
 # ---------------------------------------------------------------- one delegation
 
 
@@ -685,13 +543,20 @@ class Attempt:
     check_output: str = ""
     restored: bool = False  # the working files were put back as they were
     flags: list[Flag] = field(default_factory=list)
+    after: str = ""  # the git tree as the worker left it
+    tests: Delta | None = None  # what the work did to the check, when a run from before it is there to compare with
+
+
+Judge = Callable[[bool, str], Delta]
 
 
 def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[], tuple[bool, str]] | None, *,
             allowed: list[str], denied: list[str], may_edit_tests: bool = False, env: dict | None = None,
             session_id: str | None = None, cancel: threading.Event | None = None,
-            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False) -> Attempt:
-    """Snapshot, run the worker, stop it on a trigger, then run the check. Shared by the tool and by the A/B."""
+            progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False,
+            judge: Judge | None = None) -> Attempt:
+    """Snapshot, run the worker, stop it on a trigger, then run the check. Shared by the tool and by the A/B. Without
+    `judge` the check has to pass outright."""
     top = toplevel(cwd)
     before = snapshot(top)
     existing = set(_git(top, "ls-tree", "-rz", "--name-only", before).split("\0"))
@@ -705,8 +570,8 @@ def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[]
                      extra_args=["--strict-mcp-config"], cancel=cancel, progress=progress)
     after = snapshot(top, None)  # the work is done and paid for: never lose it to the size limit
     changed = [f for f in _git(top, "diff", "--name-only", "-z", before, after).split("\0") if f]
-    out = Attempt("escalate", run.stop, run.detail, run, before, diff(top, before, after))
-    _judge(out, [f for f in changed if protected(f)], check, cancel)
+    out = Attempt("escalate", run.stop, run.detail, run, before, diff(top, before, after), after=after)
+    _judge(out, [f for f in changed if protected(f)], check, cancel, judge)
     if out.status == "escalate" and restore_on_handback:
         restore(top, before, after)
         out.restored = True
@@ -714,7 +579,7 @@ def attempt(task: str, cwd: Path, model: str, limits: Limits, check: Callable[[]
 
 
 def _judge(out: Attempt, edited: list[str], check: Callable[[], tuple[bool, str]] | None,
-           cancel: threading.Event | None) -> None:
+           cancel: threading.Event | None, judge: Judge | None = None) -> None:
     if out.run.stop:
         return
     if edited:  # also catches edits made through Bash
@@ -724,17 +589,29 @@ def _judge(out: Attempt, edited: list[str], check: Callable[[], tuple[bool, str]
         out.status = "unverified"
         return
     ok, out.check_output = check()
-    if ok:
-        out.status = "solved"
-    elif cancel is not None and cancel.is_set():
+    if not ok and cancel is not None and cancel.is_set():
         out.reason, out.detail = "cancelled", "the caller cancelled it"
+        return
+    out.tests = judge(ok, out.check_output) if judge else None
+    verdict = out.tests.verdict if out.tests else "passed" if ok else "failed"
+    if verdict in ("passed", "passed_except_known"):
+        out.status = "solved"
+    elif verdict == "undecided":
+        out.status, out.detail = "unverified", out.tests.detail
     else:
         out.reason, out.detail = "check_failed", "it said it was done, but the check doesn't pass"
+        if out.tests and out.tests.readable:
+            out.detail += f": {out.tests.detail}"
 
 
-def screen(a: Attempt) -> None:
-    """Hold back finished work whose diff has security-sensitive lines. Not part of attempt(), which the A/B grades."""
-    if a.status in ("solved", "unverified") and (flags := scan_diff(a.diff)):
+def screen(a: Attempt, top: Path | None = None) -> None:
+    """Hold back finished work whose diff has security-sensitive lines. Not part of attempt(), which the A/B grades.
+    With the checkout, whole files are read, so a change is judged with the code around it."""
+    if a.status not in ("solved", "unverified"):
+        return
+    flags = scan_trees(a.diff, lambda tree, f: _git(top, "show", f"{tree}:{f}"), a.before, a.after) if top else \
+        scan_diff(a.diff)
+    if flags:
         a.status, a.flags, a.reason = "needs_review", flags, ",".join(dict.fromkeys(f.rule for f in flags))
 
 
@@ -748,10 +625,13 @@ def handoff(a: Attempt) -> str:
         parts.append(f"Its last message:\n{a.run.text[-1500:]}")
     if a.diff:
         more = "\n… (cut)" if a.restored else "\n… (cut; see `git diff`)"
-        clipped = a.diff if len(a.diff) <= DIFF_CHARS else a.diff[:DIFF_CHARS] + more
+        brief = context_packer.semantic_diff(a.diff)
+        clipped = brief if len(brief) <= DIFF_CHARS else brief[:DIFF_CHARS] + more
         parts.append(f"Its diff:\n```diff\n{clipped}\n```")
     else:
         parts.append("It changed no files.")
+    if a.tests and a.tests.readable:
+        parts.append("What it did to the check: " + json.dumps(a.tests.report()))
     if a.check_output:
         parts.append(f"The end of the failing check's output:\n```\n{a.check_output[-2500:]}\n```")
     return "\n\n".join(parts)
@@ -919,9 +799,11 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
             may_edit_tests: bool = False, parent: str | None = None, baseline: str | None = None,
             limits: Limits | None = None, cancel: threading.Event | None = None,
             progress: Callable[[int, str], None] | None = None, restore_on_handback: bool = False,
-            handover: Callable[[], float | None] = lambda: None) -> dict:
-    """Delegate one task. Raises StretchError if it can't be started as asked. `handover` says what the main session
-    has spent on this delegation; it's asked once the worker is done, when the calling reply is on disk."""
+            handover: Callable[[], float | None] = lambda: None, request: str | None = None) -> dict:
+    """Delegate one task: `task` can be one sentence, and the rest of the worker's prompt is read from the checkout.
+    `request` is the user's own prompt, which the worker gets as background. Raises StretchError if it can't be started
+    as asked. `handover` says what the main session has spent on this delegation; it's asked once the worker is done,
+    when the calling reply is on disk."""
     if os.environ.get(WORKER_ENV):
         raise StretchError("this is already a Stretcher worker; it can't delegate again")
     if fcntl is None:
@@ -931,19 +813,12 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
         raise StretchError(f"{cwd} isn't a folder")
     argv = parse_check(verify) if verify else None
     top = toplevel(cwd)
-    d = classify_task_tier(task, files, has_tests=argv is not None)
-    if d.tier == "opus":
-        return {"status": "keep", "tier": "opus", "reason": d.reason, "signals": d.signals,
-                "next": "Not delegated. Do this one yourself."}
-    model = (os.environ.get("RECKON_STRETCH_MODEL") if d.tier == "haiku" else None) or d.model
+    said = f"{task.strip()}\n\n{(request or '').strip()}".strip()
+    d = classify_task_tier(said, files, has_tests=argv is not None)
+    if d.tier == "opus" and not (argv and is_vague(d)):
+        return _keep(d)
     baseline = baseline or os.environ.get("RECKON_STRETCH_BASELINE") or BASELINE
-    prompt = task.strip()
-    if files:
-        prompt += "\n\nFiles expected to change: " + ", ".join(files)
-    allowed = list(ALLOWED)
-    if verify:
-        prompt += f"\n\nThe work is done when this passes: `{verify}`"
-        allowed.append(f"Bash({verify.strip()}:*)")
+    allowed = [*ALLOWED, *([f"Bash({verify.strip()}:*)"] if verify else [])]
     sid = str(uuid.uuid4())
     lock_dir = state_dir()
     lock_dir.mkdir(parents=True, exist_ok=True)
@@ -956,33 +831,78 @@ def stretch(task: str, cwd: str | Path, verify: str | None = None, files: list[s
         cap = float(os.environ.get("RECKON_STRETCH_MAX_USD") or 0)
         if cap and _spent() >= cap:
             raise StretchError(f"workers have already spent RECKON_STRETCH_MAX_USD (${cap:g}) in total")
+        first = _baseline(argv, cwd, cancel) if argv else None
+        asked = f"{said}\n{verify or ''}"
+        targets = named(first.failed or [], asked) if first else []
+        if first and first.failed:  # a test that is seen to fail is the best sign of bounded work
+            d = classify_task_tier(said + "\n" + "\n".join(f"FAILED {t}" for t in first.failed[:20]), files, True)
+        if d.tier == "opus":
+            return _keep(d)
+        model = (os.environ.get("RECKON_STRETCH_MODEL") if d.tier == "haiku" else None) or d.model
+        packet = context_packer.pack(top, task, files, verify, first.output if first and not first.ok else "",
+                                     first.failed if first else None, targets, request, cwd)
         _record(sid, parent, d, model, baseline)
         try:
             check = (lambda: command_check(argv, cwd, cancel=cancel)) if argv else None
-            a = attempt(prompt, cwd, model, limits or Limits(), check, allowed=allowed, denied=DENIED,
+            a = attempt(packet.text, cwd, model, limits or Limits(), check, allowed=allowed, denied=DENIED,
                         may_edit_tests=may_edit_tests, session_id=sid, cancel=cancel,
-                        progress=progress, restore_on_handback=restore_on_handback)
+                        progress=progress, restore_on_handback=restore_on_handback,
+                        judge=lambda ok, text: delta(first, TestRun.read(argv, ok, text), asked))
         except BaseException:
             _abandon(sid, model)
             raise
-        screen(a)
+        screen(a, top)
         row = _finish(a, baseline)
     paid = handover()
     known = paid is not None and (a.status != "solved" or row["est_baseline_usd"] > 0)
     so_far = delegations.net(a.status, row["worker_usd"], row["est_baseline_usd"], paid or 0.0) if known else \
         dict.fromkeys(("orchestrator_overhead_usd", "net_total_usd", "net_saved_usd"))
     row = {**so_far, **row, "net_covers": "worker and handover, before review" if known else "unknown"}
-    out = {"status": {"escalate": "escalated"}.get(a.status, a.status), "tier": d.tier, "model": model,
-           "routing_reason": d.reason, "receipt": receipt(a, baseline, paid), "turns": a.run.turns,
-           "wall_s": a.run.wall_s, **row, "baseline_model": baseline, "worker_session_id": sid,
-           "restore_tree": a.before}
+    status = {"escalate": "escalated"}.get(a.status, a.status)
+    out: dict = {"status": status}
     if a.status == "escalate":
-        out |= {"reason": a.reason, "restored": a.restored, "handoff": handoff(a),
-                "next": "Take this over yourself, starting from the hand-off. Don't delegate it again."}
+        out |= {"next": "Take this over yourself, starting from the hand-off. Don't delegate it again.",
+                "reason": a.reason, "restored": a.restored, "handoff": handoff(a)}
     else:
-        out |= {"summary": a.run.text[-1500:], "diff": a.diff[:DIFF_CHARS], "next": NEXT[a.status]}
+        text = context_packer.semantic_diff(a.diff)
+        cut = len(text) > DIFF_CHARS
+        undecided = a.status == "unverified" and a.tests is not None
+        out |= {"next": NEXT["undecided" if undecided else a.status]
+                + (" The diff was too long and is cut here: read the rest with `git diff`." if cut else ""),
+                **({"tests": a.tests.report()} if a.tests else {}),
+                "changed": context_packer.changes(context_packer.Repo(top), a.diff),
+                "summary": a.run.text[-1500:], "diff": text[:DIFF_CHARS]}
     if a.status == "needs_review":
         out |= {"flags": [vars(f) for f in a.flags[:MAX_FLAGS]], "flags_total": len(a.flags),
-                "check": "passed" if argv else "none was given: test it too"}
-    return out
+                "check": _checked(a, argv)}
+    return out | {"receipt": receipt(a, baseline, paid), "tier": d.tier, "model": model, "routing_reason": d.reason,
+                  "turns": a.run.turns, "wall_s": a.run.wall_s, **row, "baseline_model": baseline,
+                  "worker_session_id": sid, "restore_tree": a.before}
 
+
+def _checked(a: Attempt, argv: list[str] | None) -> str:
+    if not argv:
+        return "none was given: test it too"
+    return "passed" if a.tests is None or a.tests.verdict != "undecided" else f"undecided: {a.tests.detail}"
+
+
+def _keep(d: TierDecision) -> dict:
+    return {"status": "keep", "tier": "opus", "reason": d.reason, "signals": d.signals,
+            "next": "Not delegated. Do this one yourself."}
+
+
+def is_vague(d: TierDecision) -> bool:
+    """Kept only because the text says too little. Then the check itself may still show a failing test."""
+    return all(s.startswith("files:") for s in d.signals)
+
+
+def _baseline(argv: list[str], cwd: Path, cancel: threading.Event | None) -> TestRun | None:
+    """The check as it is before anyone works on it. None if that takes too long."""
+    ok, output = command_check(argv, cwd, BASELINE_TIMEOUT_S, cancel)
+    if cancel is not None and cancel.is_set():
+        raise StretchError("it was cancelled before a worker started")
+    if not ok and output.startswith("the check couldn't start"):
+        raise StretchError(f"{output}. Give a command that runs here")
+    if not ok and output.startswith("the check didn't finish"):
+        return None
+    return TestRun.read(argv, ok, output)

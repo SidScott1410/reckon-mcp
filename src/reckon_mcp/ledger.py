@@ -306,7 +306,7 @@ def parse_records(records: Iterable[dict], path: str | None = None) -> Trajector
                     order.append(b["id"])
                     turn.tool_ids.append(b["id"])
         elif typ == "user" and (text := user_prompt_text(rec)) is not None:
-            traj.prompts.append(Prompt(before_call=len(order), before_turn=len(turns), text=_clip(text, 2000),
+            traj.prompts.append(Prompt(before_call=len(order), before_turn=len(turns), text=_clip(text, 6000),
                                        allowance=requested_repeats(text)))
         elif typ == "user":
             tur = rec.get("toolUseResult")
