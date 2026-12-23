@@ -133,6 +133,7 @@ def test_a_paid_run_needs_the_flag_and_the_lock(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="Add --paid"):
         auto.main()
     monkeypatch.setattr(auto, "LOCK", tmp_path / "lock.json")
+    monkeypatch.setattr(ab, "claude_version", lambda: "0")  # CI has no Claude Code
     with pytest.raises(SystemExit, match="no code lock"):
         auto.check_lock()
     lock = auto.make_lock()
