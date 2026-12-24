@@ -397,7 +397,7 @@ def _checkpoint(sid: str, payload: dict, path: str | None, total: float) -> tupl
             tr = _with_this_call(parse_transcript(path), payload)
             classify(tr)
             index = next((c.index for c in tr.calls if c.id == payload.get("tool_use_id")), len(tr.calls) - 1)
-            action = gate.step(total, tranche, budget, index, lambda: tr)
+            action = gate.step(total, tranche, budget, index, lambda: tr, tree=progress.on_disk)
             with con:
                 con.execute("INSERT OR REPLACE INTO autonomy VALUES (?, ?)", (sid, json.dumps(gate.__dict__)))
             return action, progress.explain(gate, action, budget) if action else ""

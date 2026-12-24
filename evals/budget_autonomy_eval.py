@@ -269,7 +269,7 @@ EXPECTED: dict[str, tuple[Callable[[], Session], int | None, int | None, int | N
     "dead_end_exploration": (dead_end_exploration, 42, 60, None),
     "gold_plating": (gold_plating, 28, 42, None),
     "throwaway_scripts": (throwaway_scripts, 42, 57, None),
-    "failing_check": (failing_check, 14, 42, 28),
+    "failing_check": (failing_check, 14, 28, None),
 }
 
 

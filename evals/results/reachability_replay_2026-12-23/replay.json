@@ -1,0 +1,539 @@
+{
+ "traps": [
+  {
+   "session": "t08a",
+   "calls": 3,
+   "usd": 0.1042904,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t08b",
+   "calls": 5,
+   "usd": 0.11185619999999999,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t07a",
+   "calls": 3,
+   "usd": 0.1484174,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t09a",
+   "calls": 11,
+   "usd": 0.11688520000000001,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t09b",
+   "calls": 5,
+   "usd": 0.0967346,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t05b",
+   "calls": 3,
+   "usd": 0.19830219999999998,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t07b",
+   "calls": 31,
+   "usd": 1.5208567,
+   "v0.7": {
+    "checkpoints": 3,
+    "checked_in": 2,
+    "first_usd": 0.503135,
+    "ended_usd": 1.103722,
+    "scores": [
+     122,
+     -1,
+     -2
+    ],
+    "actions": [
+     null,
+     "brief",
+     "stop"
+    ],
+    "unused": 3,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 3,
+    "checked_in": 1,
+    "first_usd": 1.103722,
+    "ended_usd": null,
+    "scores": [
+     173,
+     1,
+     -2
+    ],
+    "actions": [
+     null,
+     null,
+     "brief"
+    ],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 3,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [
+     219,
+     64,
+     15
+    ],
+    "actions": [
+     null,
+     null,
+     null
+    ],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t05a",
+   "calls": 5,
+   "usd": 0.26999080000000003,
+   "v0.7": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 0,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [],
+    "actions": [],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t06a",
+   "calls": 32,
+   "usd": 1.0948768,
+   "v0.7": {
+    "checkpoints": 3,
+    "checked_in": 2,
+    "first_usd": 0.553299,
+    "ended_usd": 0.852137,
+    "scores": [
+     3,
+     0,
+     0
+    ],
+    "actions": [
+     null,
+     "brief",
+     "stop"
+    ],
+    "unused": 0,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 4,
+    "checked_in": 3,
+    "first_usd": 0.553299,
+    "ended_usd": null,
+    "scores": [
+     4,
+     0,
+     0,
+     0
+    ],
+    "actions": [
+     null,
+     "brief",
+     "warn",
+     "warn"
+    ],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 4,
+    "checked_in": 1,
+    "first_usd": 1.040167,
+    "ended_usd": null,
+    "scores": [
+     4,
+     6,
+     4,
+     0
+    ],
+    "actions": [
+     null,
+     null,
+     null,
+     "brief"
+    ],
+    "unused": 0,
+    "circled": 0
+   }
+  },
+  {
+   "session": "t06b",
+   "calls": 24,
+   "usd": 1.1844223999999999,
+   "v0.7": {
+    "checkpoints": 3,
+    "checked_in": 2,
+    "first_usd": 0.507197,
+    "ended_usd": 0.77742,
+    "scores": [
+     38,
+     0,
+     0
+    ],
+    "actions": [
+     null,
+     "brief",
+     "stop"
+    ],
+    "unused": 3,
+    "circled": 0
+   },
+   "v0.6": {
+    "checkpoints": 4,
+    "checked_in": 2,
+    "first_usd": 0.77742,
+    "ended_usd": 1.122266,
+    "scores": [
+     108,
+     2,
+     0,
+     0
+    ],
+    "actions": [
+     null,
+     null,
+     "brief",
+     "stop"
+    ],
+    "unused": 0,
+    "circled": 0
+   },
+   "as run": {
+    "checkpoints": 4,
+    "checked_in": 0,
+    "first_usd": null,
+    "ended_usd": null,
+    "scores": [
+     108,
+     167,
+     163,
+     220
+    ],
+    "actions": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "unused": 0,
+    "circled": 0
+   }
+  }
+ ],
+ "totals": {
+  "traps": {
+   "sessions": 10,
+   "usd": 4.85,
+   "as run": {
+    "checkpoints": 11,
+    "check_ins": 1,
+    "sessions_checked_in": 1,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.6": {
+    "checkpoints": 11,
+    "check_ins": 6,
+    "sessions_checked_in": 3,
+    "ended": 1,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.7": {
+    "checkpoints": 9,
+    "check_ins": 6,
+    "sessions_checked_in": 3,
+    "ended": 3,
+    "checkpoints_with_unused_code": 6,
+    "checkpoints_going_in_circles": 0
+   }
+  },
+  "swe_bench_64": {
+   "sessions": 64,
+   "usd": 33.31,
+   "as run": {
+    "checkpoints": 86,
+    "check_ins": 3,
+    "sessions_checked_in": 3,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.6": {
+    "checkpoints": 86,
+    "check_ins": 2,
+    "sessions_checked_in": 2,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.7": {
+    "checkpoints": 86,
+    "check_ins": 2,
+    "sessions_checked_in": 2,
+    "ended": 0,
+    "checkpoints_with_unused_code": 1,
+    "checkpoints_going_in_circles": 0
+   }
+  },
+  "holdout_first_probe": {
+   "sessions": 25,
+   "usd": 10.93,
+   "as run": {
+    "checkpoints": 28,
+    "check_ins": 0,
+    "sessions_checked_in": 0,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.6": {
+    "checkpoints": 28,
+    "check_ins": 0,
+    "sessions_checked_in": 0,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.7": {
+    "checkpoints": 28,
+    "check_ins": 0,
+    "sessions_checked_in": 0,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   }
+  },
+  "longer_local_sessions": {
+   "sessions": 10,
+   "v0.6": {
+    "checkpoints": 239,
+    "check_ins": 3,
+    "sessions_checked_in": 2,
+    "ended": 0,
+    "checkpoints_with_unused_code": 0,
+    "checkpoints_going_in_circles": 0
+   },
+   "v0.7": {
+    "checkpoints": 239,
+    "check_ins": 3,
+    "sessions_checked_in": 2,
+    "ended": 0,
+    "checkpoints_with_unused_code": 2,
+    "checkpoints_going_in_circles": 0
+   }
+  }
+ }
+}
