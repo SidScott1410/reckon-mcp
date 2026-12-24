@@ -1,5 +1,6 @@
 """The open-session runner: its rules, and a rehearsal with the real `claude` and `reckon-proxy` against a fake API on
 this machine. Free. The rehearsal is skipped where either command is missing."""
+import hashlib
 import json
 import os
 import random
@@ -26,15 +27,29 @@ JOBS = o.schedule(o.pick({})[0])
 # ---- the design is the one that was registered ------------------------------------------------------
 
 
-def test_the_schedule_is_addendum_1():
+VALID = ab.REPO / "evals/results/open_session_validation_2026-12-24.json"
+
+
+def test_the_schedules_are_those_of_addenda_1_and_3():
     text = o.PROTOCOL.read_text()
-    first = re.findall(r"^\| (\d) \| (control|treatment) \| (.+) \|$", text, re.M)
-    assert len(JOBS) == 13 and len(first) == 6
-    for k, (n, arm, names) in enumerate(first):
-        a, b = JOBS[2 * k:2 * k + 2]
-        assert (a[0], a[1], b[0], {a[1], b[1]}) == (n, arm, n, set(o.ARMS)) and a[2] == b[2]
-        assert [i.split("__")[1] for i in a[2]] == names.split(", ")
-    assert JOBS[-1][:2] == ("boundary", "treatment") and len(JOBS[-1][2]) == 6
+    tables = re.findall(r"^\| (\d) \| (control|treatment) \| (.+) \|$", text, re.M)
+    sessions, todo = o.pick(json.loads(VALID.read_text()))
+    validated = o.schedule(sessions)
+    assert not todo and len(tables) == 12 and ab.sha(VALID) in text
+    for jobs, table in ((JOBS, tables[:6]), (validated, tables[6:])):
+        assert len(jobs) == 13
+        for k, (n, arm, names) in enumerate(table):
+            a, b = jobs[2 * k:2 * k + 2]
+            assert (a[0], a[1], b[0], {a[1], b[1]}) == (n, arm, n, set(o.ARMS)) and a[2] == b[2]
+            assert [i.split("__")[1] for i in a[2]] == names.replace("*", "").split(", ")
+        assert jobs[-1][:2] == ("boundary", "treatment") and len(jobs[-1][2]) == 6
+    assert len({i for _, _, ids in validated for i in ids}) == 36
+
+
+def test_the_text_above_each_addendum_is_unchanged():
+    raw = o.PROTOCOL.read_bytes()
+    for size, digest in ((5268, "ad198742"), (12925, "c6637cb3"), (17527, "ee8a0b0d")):
+        assert hashlib.sha256(raw[:size]).hexdigest().startswith(digest)
 
 
 def test_the_first_lock_still_holds():
@@ -62,6 +77,40 @@ def test_a_task_that_fails_its_check_is_replaced_by_the_next_reserve():
     done[s["boundary"][0]["id"]] = {"ok": False, "builds": False}
     with pytest.raises(SystemExit, match="boundary"):
         o.pick(done)
+
+
+# ---- grading ----------------------------------------------------------------------------------------
+
+DJANGO = """test_a (app.tests.T) ... test_b (app.tests.T) ... ok
+test_c (app.tests.T) ... skipped 'No yaml library detected'
+test_d (app.tests.T)
+Does a thing. ... ok
+test_e (app.tests.T.test_e) ... test_f (app.tests.U)
+Does a thing. ... ok
+test_g (app.tests.T) ... expected failure
+test_h (app.tests.T) ... ERROR
+
+======================================================================
+FAIL: test_a (app.tests.T) (value=1)
+----------------------------------------------------------------------
+test_c (app.tests.T) ... ok
+======================================================================
+FAIL: test_f (app.tests.U) [<object object at 0x1>] (n=2)
+Does a thing.
+"""
+
+
+def test_a_failure_inside_a_subtest_is_not_read_as_a_pass(tmp_path, monkeypatch):
+    names = {n: f"test_{n} (app.tests.{'U' if n == 'f' else 'T'})" for n in "abcdefgh"}
+    names["e"] = "test_e (app.tests.T.test_e)"
+    row = {"repo": "django/django", "test_patch": "", "FAIL_TO_PASS": json.dumps(list(names.values())),
+           "PASS_TO_PASS": json.dumps(["Does a thing.", "test_missing (app.tests.T)"])}
+    monkeypatch.setattr(o.gate, "run_tests", lambda *a: DJANGO)
+    got = o.gate.statuses(row, tmp_path)
+    assert {n for n, t in names.items() if got[t]} == {"b", "d", "g"}
+    assert not got["Does a thing."], "one of the two tests with this docstring failed"
+    assert not got["test_missing (app.tests.T)"]
+    assert o._statuses(row, tmp_path)[names["a"]], "the reader it replaces took test_b's status for test_a's"
 
 
 # ---- the verdict ------------------------------------------------------------------------------------

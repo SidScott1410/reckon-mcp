@@ -54,7 +54,7 @@ from reckon_mcp.pricing import usage_cost_usd  # noqa: E402
 PROTOCOL = ab.REPO / "evals/open_session_protocol.md"
 TASKS = ab.REG / "2026-12-23_open_session_tasks.json"
 FIRST_LOCK = ab.REG / "2026-12-23_open_session_lock.json"  # v0.7.0, the tasks, the models, the versions
-LOCK = ab.REG / "2026-12-23_open_session_runner_lock.json"  # this file and what it uses
+LOCK = ab.REG / "2026-12-24_open_session_runner_lock.json"  # this file and what it uses (addendum 3)
 LOCKED = ["evals/open_session.py", "evals/delegation_probe.py", "evals/stretcher_ab.py", "evals/swe_gate.py",
           "evals/plateau_miner.py", "evals/open_session_pool.py", str(TASKS.relative_to(ab.REPO)),
           str(FIRST_LOCK.relative_to(ab.REPO))]
@@ -73,32 +73,122 @@ class BudgetStop(RuntimeError):
     """The gateway refused a call because the $35 is used up."""
 
 
-# ---- environments -----------------------------------------------------------------------------------
+# ---- environments and grading (addendum 3) -----------------------------------------------------------
 
-# matplotlib is new to this harness. The pins are SWE-bench's own (v4.1.0, constants/python.py).
+# The benchmark's environments, where this machine or this harness needed more (addendum 3). matplotlib's pins are
+# SWE-bench's own (v4.1.0, constants/python.py). Current Apple compilers reject some old C code: these flags bring back
+# what they used to accept, and change no source file.
 MATPLOTLIB_PINS = ("contourpy==1.1.0 cycler==0.11.0 fonttools==4.42.1 kiwisolver==1.4.5 numpy==1.25.2 packaging==23.1 "
                    "pillow==10.0.0 pyparsing==3.0.9 python-dateutil==2.8.2 six==1.16.0 setuptools==68.1.2 "
-                   "setuptools-scm==7.1.0 typing-extensions==4.7.1 certifi wheel pybind11 pytest==7.4.0").split()
-_python_for, _install = gate.python_for, gate.install
+                   "setuptools-scm==7.1.0 typing-extensions==4.7.1 certifi wheel pybind11 pytest==7.4.0 "
+                   "pandas psutil pytz tornado").split()
+MATPLOTLIB_OLD = ["numpy<1.24", "setuptools<60", "wheel", "pytest<7", "pillow<10", "certifi", "pyparsing<3",
+                  "setuptools-scm<8", "cycler", "kiwisolver", "python-dateutil", "pandas<2", "pytz"]
+SKLEARN_PINS = ["numpy==1.23.5", "scipy==1.9.3", "cython==0.29.33", "setuptools==59.8.0", "wheel", "pytest==7.4.0",
+                "pandas<2.0.0", "matplotlib<3.9.0", "joblib", "threadpoolctl"]
+OLD_C = "-Wno-error=incompatible-function-pointer-types -Wno-error=implicit-function-declaration"
+NOT_NEEDED = ("pylibmc", "pywatchman", "python-memcached", "selenium", "geoip2")  # services and browsers
+_python_for, _install, _statuses = gate.python_for, gate.install, gate.statuses
+
+
+def release(task: dict) -> tuple[int, ...]:
+    return tuple(int(x) for x in task["version"].lstrip("v").split(".")[:2])
 
 
 def python_for(task: dict) -> str:
     if gate.kind(task) != "matplotlib":
         return _python_for(task)
-    return "3.11" if tuple(int(x) for x in task["version"].split(".")[:2]) >= (3, 5) else "3.8"
+    return "3.11" if release(task) >= (3, 5) else "3.8"
 
 
 def install(task: dict, box: Path) -> None:
-    if gate.kind(task) != "matplotlib":
-        return _install(task, box)
-    pip = ["uv", "pip", "install", "-q", "-p", str(box / ".venv/bin/python"), "--exclude-newer", gate.CUTOFF]
-    pins = MATPLOTLIB_PINS if python_for(task) == "3.11" else ["numpy<1.24", "setuptools<60", "wheel", "pytest<7",
-                                                              "pillow<10", "certifi", "pyparsing<3", "setuptools-scm"]
-    gate.run([*pip, *pins], box)
-    gate.run([*pip, "--no-build-isolation", "-e", "."], box)
+    k, python = gate.kind(task), str(box / ".venv/bin/python")
+    pip = ["uv", "pip", "install", "-q", "-p", python, "--exclude-newer", gate.CUTOFF]
+    if k == "matplotlib":
+        # its bundled FreeType leaves out a type on Macs, and its reference images come from x86, where the compiler
+        # doesn't fuse a multiplication and an addition into one rounding
+        header = box / ".git/byte.h"
+        header.write_text("typedef unsigned char Byte;\n")
+        env = {**os.environ, "CFLAGS": f"-include {header} -ffp-contract=off", "MPLLOCALFREETYPE": "1"}
+        if python_for(task) == "3.11":
+            gate.run([*pip, *MATPLOTLIB_PINS], box)
+            gate.run([*pip, "--no-build-isolation", "-e", "."], box, env=env)
+        else:
+            gate.run([*pip, *MATPLOTLIB_OLD], box)
+            gate.run([python, "setup.py", "develop", "--no-deps"], box, env=env)
+    elif k == "astropy" and release(task) < (5, 2):
+        # its bundled zlib redefines fdopen on Macs
+        (box / ".git/build-constraints.txt").write_text("setuptools==68.0.0\n")
+        env = {**os.environ, "CFLAGS": f"{OLD_C} -Dfdopen=fdopen",
+               "UV_BUILD_CONSTRAINT": str(box / ".git/build-constraints.txt")}
+        gate.run([*pip, *gate.ASTROPY_PINS], box)
+        if (box / "pyproject.toml").exists():
+            gate.run([*pip, "-e", ".[test]"], box, env=env)
+        else:  # it names what it needs to build only in setup.py
+            gate.run([*pip, "cython==0.29.30", "jinja2", "wheel"], box)
+            gate.run([*pip, "--no-build-isolation", "-e", ".[test]"], box, env=env)
+    elif k == "scikit-learn" and release(task) < (0, 21):
+        gate.run([*pip, *SKLEARN_PINS], box)
+        gate.run([python, "setup.py", "develop"], box, env={**os.environ, "SKLEARN_NO_OPENMP": "1",
+                                                            "SKLEARN_BUILD_PARALLEL": "4", "CFLAGS": OLD_C})
+    else:
+        _install(task, box)
+        if k == "django" and (listed := box / "tests/requirements/py3.txt").is_file():
+            # Django's own list for its tests. Without these, some tests are skipped.
+            names = [x for line in listed.read_text().splitlines() if (x := line.split("#")[0].strip())]
+            gate.run([*pip, *(x for x in names if not x.lower().startswith(NOT_NEEDED))], box)
 
 
-gate.python_for, gate.install = python_for, install
+DJANGO_TEST = re.compile(r"(\w+) \(([\w.]+\.[\w.]+)\)(?= \.\.\. |$)")
+DJANGO_STATUS = re.compile(r" \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)")
+DJANGO_FAILED = re.compile(r"^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)", re.M)
+
+
+def django_name(name: str, where: str) -> str:
+    return f"{name} ({where.removesuffix('.' + name)})"
+
+
+def read_django(text: str) -> dict[str, set[str]]:
+    """{test, or its docstring: every status it got}. swe_gate.py's reader takes the first status on a test's line. A
+    test that fails in a subTest prints none, so the next test's lands on its line, and a failure was read as `ok`.
+    Here a status belongs to the last test named before it, and a test under a FAIL or ERROR heading has failed."""
+    out: dict[str, set[str]] = {}
+    said: dict[str, set[str]] = {}  # docstring: tests
+    now = None
+    for line in text.split("\n" + "=" * 70)[0].splitlines():
+        named = [django_name(*m.groups()) for m in DJANGO_TEST.finditer(line)]
+        for now in named:
+            out.setdefault(now, set())
+        if (got := DJANGO_STATUS.findall(line)) and now:
+            out[now].add(got[-1])
+            if not named:
+                said.setdefault(line.split(" ... ")[0].strip(), set()).add(now)
+            now = None
+    for m in DJANGO_FAILED.finditer(text):
+        out.setdefault(django_name(*m.groups()), set()).add("FAIL")
+    return {**out, **{doc: set().union(*(out[t] for t in tests)) for doc, tests in said.items()}}
+
+
+def statuses(task: dict, box: Path, want: list[str] | None = None) -> dict[str, bool]:
+    """Pass or fail for each listed test. A skipped test hasn't passed."""
+    if gate.kind(task) != "django":
+        return _statuses(task, box, want)
+    want = gate.ids(task, "FAIL_TO_PASS") + gate.ids(task, "PASS_TO_PASS") if want is None else want
+    env = {**os.environ, "PATH": f"{box / '.venv/bin'}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"}
+    labels = sorted({lab.rsplit(".", 2)[0] for t in want if (lab := gate.django_label(t))}) or \
+        [f[len("tests/"):-len(".py")].replace("/", ".") for f in gate.test_files(task) if f.endswith(".py")]
+    got = read_django(gate.run_tests(["python", "tests/runtests.py", "--verbosity", "2", "--parallel", "1", *labels],
+                                     box, env))
+
+    def passed(test: str) -> bool:
+        m = re.match(r"(\w+) \(([\w.]+)\)", test)
+        found = got.get(django_name(*m.groups()) if m else test, set())
+        return bool(found) and found <= {"ok", "expected failure"}
+
+    return {t: passed(t) for t in want}
+
+
+gate.python_for, gate.install, gate.statuses = python_for, install, statuses
 gate.HOW.setdefault("matplotlib", gate.HOW["scikit-learn"])
 
 
@@ -224,6 +314,8 @@ def check_lock(tasks: dict[str, dict]) -> None:
     here = {"claude_code": ab.claude_version(), "mcp": version("mcp"), "models": ab.MODEL, "budget_usd": BUDGET,
             "tasks": ab.sha(TASKS), "task_rows": ab.rows_sha(tasks, list(tasks))}
     wrong += [f"{k}: {v}, locked at {first[k]}" for k, v in here.items() if first[k] != v]
+    needed = {"Ghostscript": shutil.which("gs"), "libpng": Path("/opt/homebrew/include/png.h").exists()}
+    wrong += [f"{what} isn't installed, and matplotlib's tasks need it" for what, there in needed.items() if not there]
     if wrong:
         raise SystemExit(f"not what was locked: {wrong}. A change needs a dated addendum and a new lock.")
 

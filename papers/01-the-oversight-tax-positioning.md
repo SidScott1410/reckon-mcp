@@ -218,9 +218,10 @@ A position paper that can't be wrong isn't worth much. By **June 30, 2027** we w
 as locked, commit 1ad51bd   ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee
 with addendum 1             c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
 with addendum 2             ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc
+with addendum 3             c3aed15beb4461534d5b35d31401a1742241d8941f5a65f759bd2572d30fdbe4
 ```
 
-Both addenda are dated December 23, 2026. The first corrects some background figures, fixes one definition of an open session, and names the tasks and the v0.7.0 code. The second locks the script that runs the test. Neither changes a threshold, and no model had been called when they were written.
+The first two addenda are dated December 23, 2026, and the third December 24. The first corrects some background figures, fixes one definition of an open session, and names the tasks and the v0.7.0 code. The second locks the script that runs the test. The third records a free check of every task: 24 of the 30 passed, and reserves named in advance replace the other 6. None changes a threshold, and no model had been called when they were written.
 
 The protocol pairs Opus alone with Opus and `reckon-mcp` on 30 unseen SWE-bench Verified tasks, in sessions that are already open, with 6 more tasks that Opus should keep. It passes at a net saving of **at least 50%** (p < 0.01) with at most one task fewer solved. A saving under 20% falsifies it.
 

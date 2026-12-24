@@ -1,0 +1,389 @@
+{
+ "matplotlib__matplotlib-25775": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 7,
+  "named": 7,
+  "others_passing_before": 89,
+  "others": 89,
+  "passing_after": 96
+ },
+ "matplotlib__matplotlib-14623": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 400,
+  "others": 400,
+  "passing_after": 401
+ },
+ "matplotlib__matplotlib-25960": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 136,
+  "others": 137,
+  "passing_after": 137
+ },
+ "matplotlib__matplotlib-25479": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 2,
+  "named": 2,
+  "others_passing_before": 263,
+  "others": 263,
+  "passing_after": 265
+ },
+ "matplotlib__matplotlib-24870": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 65,
+  "others": 65,
+  "passing_after": 66
+ },
+ "django__django-13346": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 1,
+  "named": 2,
+  "others_passing_before": 65,
+  "others": 65,
+  "passing_after": 67
+ },
+ "django__django-13512": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 2,
+  "named": 3,
+  "others_passing_before": 32,
+  "others": 32,
+  "passing_after": 35
+ },
+ "django__django-16100": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 59,
+  "others": 59,
+  "passing_after": 60
+ },
+ "django__django-16938": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 23,
+  "named": 23,
+  "others_passing_before": 65,
+  "others": 65,
+  "passing_after": 88
+ },
+ "django__django-14376": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 2,
+  "named": 3,
+  "others_passing_before": 6,
+  "others": 6,
+  "passing_after": 9
+ },
+ "django__django-12741": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 2,
+  "named": 2,
+  "others_passing_before": 67,
+  "others": 67,
+  "passing_after": 69
+ },
+ "django__django-11728": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 1,
+  "named": 2,
+  "others_passing_before": 44,
+  "others": 44,
+  "passing_after": 46
+ },
+ "django__django-13401": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 32,
+  "others": 32,
+  "passing_after": 33
+ },
+ "pytest-dev__pytest-5631": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 15,
+  "others": 15,
+  "passing_after": 16
+ },
+ "matplotlib__matplotlib-26466": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 100,
+  "others": 100,
+  "passing_after": 101
+ },
+ "scikit-learn__scikit-learn-14629": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 26,
+  "others": 26,
+  "passing_after": 27
+ },
+ "scikit-learn__scikit-learn-10297": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 28,
+  "others": 28,
+  "passing_after": 29
+ },
+ "scikit-learn__scikit-learn-25931": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 21,
+  "others": 21,
+  "passing_after": 22
+ },
+ "scikit-learn__scikit-learn-12682": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 66,
+  "others": 66,
+  "passing_after": 67
+ },
+ "scikit-learn__scikit-learn-14496": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 39,
+  "others": 39,
+  "passing_after": 40
+ },
+ "matplotlib__matplotlib-25287": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 2,
+  "named": 2,
+  "others_passing_before": 786,
+  "others": 786,
+  "passing_after": 788
+ },
+ "astropy__astropy-14508": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 174,
+  "others": 174,
+  "passing_after": 175
+ },
+ "astropy__astropy-13977": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 20,
+  "named": 20,
+  "others_passing_before": 322,
+  "others": 322,
+  "passing_after": 342
+ },
+ "astropy__astropy-8707": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 4,
+  "others": 11,
+  "passing_after": 4
+ },
+ "astropy__astropy-14182": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 9,
+  "others": 9,
+  "passing_after": 10
+ },
+ "sympy__sympy-19495": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 8,
+  "others": 8,
+  "passing_after": 9
+ },
+ "sympy__sympy-24661": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 27,
+  "others": 27,
+  "passing_after": 28
+ },
+ "sympy__sympy-20154": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 2,
+  "named": 2,
+  "others_passing_before": 40,
+  "others": 40,
+  "passing_after": 42
+ },
+ "sympy__sympy-15599": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 80,
+  "others": 80,
+  "passing_after": 81
+ },
+ "sympy__sympy-16792": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 54,
+  "others": 54,
+  "passing_after": 55
+ },
+ "django__django-10914": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 98,
+  "others": 98,
+  "passing_after": 99
+ },
+ "django__django-11239": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 5,
+  "others": 5,
+  "passing_after": 6
+ },
+ "django__django-11451": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 3,
+  "named": 6,
+  "others_passing_before": 45,
+  "others": 45,
+  "passing_after": 51
+ },
+ "django__django-13279": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 9,
+  "named": 9,
+  "others_passing_before": 346,
+  "others": 346,
+  "passing_after": 355
+ },
+ "django__django-13551": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 1,
+  "named": 2,
+  "others_passing_before": 56,
+  "others": 56,
+  "passing_after": 58
+ },
+ "django__django-16527": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 6,
+  "others": 6,
+  "passing_after": 7
+ },
+ "matplotlib__matplotlib-24970": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 253,
+  "others": 253,
+  "passing_after": 254
+ },
+ "django__django-12050": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 10,
+  "others": 10,
+  "passing_after": 11
+ },
+ "django__django-14315": {
+  "builds": true,
+  "ok": false,
+  "named_failing_before": 3,
+  "named": 11,
+  "others_passing_before": 0,
+  "others": 0,
+  "passing_after": 11
+ },
+ "django__django-14053": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 31,
+  "others": 31,
+  "passing_after": 32
+ },
+ "astropy__astropy-13033": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 20,
+  "others": 20,
+  "passing_after": 21
+ },
+ "django__django-13820": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 24,
+  "others": 24,
+  "passing_after": 25
+ },
+ "django__django-14034": {
+  "builds": true,
+  "ok": true,
+  "named_failing_before": 1,
+  "named": 1,
+  "others_passing_before": 12,
+  "others": 12,
+  "passing_after": 13
+ }
+}

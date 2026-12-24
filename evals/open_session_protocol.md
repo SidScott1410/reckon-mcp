@@ -181,3 +181,56 @@ The v0.7.0 server takes the newest transcript on the machine for the current ses
 
 ### B5. Still to come
 The 36 tasks haven't been validated yet. The build recipe for matplotlib is in the script, with SWE-bench's own version pins for matplotlib 3.5 and later, and **it hasn't been tried**. If it needs a change, that takes a dated addendum and a new lock. The validation results will be committed and their SHA-256 added here by addendum. The script won't start a paid session before it finds that hash in this file.
+
+---
+
+## Addendum 3: the environments and the validation, 2026-12-24
+
+**Written before any paid run.** No model has been called for this test. Everything above this line is unchanged: its first 17527 bytes have the SHA-256 `ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc`. The hypothesis, the thresholds and the $35.00 cap don't change.
+
+### C1. The validation
+Each task was checked as section A5 says, on an Apple silicon Mac, with the reference fixes only. Of the 30 tasks, **24 passed**. The other 6 are replaced by the next reserves that passed. All 6 boundary tasks build, which is all they have to do (B3.7).
+
+| Out | Why | In |
+|---|---|---|
+| matplotlib-25960 | one listed test needs the Cairo library, which isn't found on this machine, and is skipped | matplotlib-24970 |
+| django-13346 | 1 of its 2 named tests passes before the fix | django-12050 |
+| django-13512 | 1 of its 3 named tests passes before the fix | django-14053 |
+| django-14376 | 1 of its 3 named tests passes before the fix | astropy-13033 |
+| django-11728 | 1 of its 2 named tests passes before the fix | django-13820 |
+| astropy-8707 | seven other listed tests stop in their set-up, because the pinned pytest 7.4.0 rejects a method name they use | django-14034 |
+
+One reserve, django-14315, failed too and was passed over: 8 of its 11 named tests pass before the fix. The last three replacements come from the fallback list, so they are medium-rated tasks with smaller fixes.
+
+This is the schedule that will run. Replacements are in bold.
+
+| Session | First arm | Tasks |
+|---:|---|---|
+| 1 | control | matplotlib-25775, matplotlib-14623, **matplotlib-24970**, matplotlib-25479, matplotlib-24870 |
+| 2 | treatment | **django-12050**, **django-14053**, django-16100, django-16938, **astropy-13033** |
+| 3 | treatment | django-12741, **django-13820**, django-13401, pytest-5631, matplotlib-26466 |
+| 4 | control | scikit-learn-14629, scikit-learn-10297, scikit-learn-25931, scikit-learn-12682, scikit-learn-14496 |
+| 5 | control | matplotlib-25287, astropy-14508, astropy-13977, **django-14034**, astropy-14182 |
+| 6 | treatment | sympy-19495, sympy-24661, sympy-20154, sympy-15599, sympy-16792 |
+
+### C2. What changed in the runner, and why
+Addendum 2 said that its matplotlib recipe hadn't been tried. It didn't work, and trying it on every task turned up three more problems. No task, test or reference fix was edited.
+
+1. **matplotlib.** Its bundled FreeType needs a type that it leaves out on Macs. Its reference images come from x86 processors, where the compiler doesn't fuse a multiplication and an addition into one rounding, so that is turned off here too (`-ffp-contract=off`). Without this, 20 listed image tests in 4 of the 7 tasks differed slightly from their references. The recipe also installs pandas and the other packages that the tests use. Ghostscript 10.08.1 and libpng 1.6.59 come from Homebrew, and the runner refuses to start without them.
+2. **Older astropy and scikit-learn.** Current Apple compilers reject some of their C code. Compiler flags allow it again.
+3. **Django's own test packages** are installed, except those for outside services and browsers. Without them, some listed tests are skipped, and a skipped test doesn't count as passed.
+4. **Django's results are read more strictly.** A test that fails inside a `subTest` prints no status on its own line, so the next test's `ok` could be read as its own. A failure could pass as a success. Now a status belongs to the last test named before it, and a test listed under a `FAIL` or `ERROR` heading has failed.
+
+The benchmark's own test lists hold the same kind of misreading. That is why some Django tasks name a test that passes before the fix. Those tests were run alone to confirm it. Such a task fails the check in A5 and is replaced.
+
+**Earlier results.** The earlier SWE-bench runs in this repository were graded with the older reader. The 81 Django patches still saved from them, over 35 tasks, were graded again with the stricter one, and none has a failing test. 79 pass outright. The other two are for django-13344, where three listed tests share their description with Memcached versions that are skipped here. The reference fix gets the same result.
+
+### C3. The new lock
+
+| File | SHA-256 |
+|---|---|
+| `open_session.py` | `be6145771ea034ff57449291dcfefe49b34f438176dd75d48c6ea6b81f7d2908` |
+| `registrations/2026-12-24_open_session_runner_lock.json` | `4822ed446cd25ca6050c0d0566ce91da824f8821c781699b8d7191dbb21b4de5` |
+| `results/open_session_validation_2026-12-24.json` | `ac32003ff33b55a1db0f1c383082e977b48087a3bb58905f3409aad58f5aa73e` |
+
+This lock replaces the one in B1, which stays in the repository. The script now finds the validation's hash in this file, so this is the last addendum it asks for before the first paid run.

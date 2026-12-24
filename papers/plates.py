@@ -316,22 +316,30 @@ def pipeline():
     return svg(376, *out)
 
 
-def open_sessions():
-    """The open-session test, drawn from its locked task list."""
+def cohort():
+    """The sessions after validation: a task that failed its check gives way to the next reserve that passed."""
     data = json.loads((ROOT / "evals/registrations/2026-12-23_open_session_tasks.json").read_text())
+    checked = json.loads((ROOT / "evals/results/open_session_validation_2026-12-24.json").read_text())
+    spare = (i for i in [*data["reserve"], *data["fallback"]] if checked[i]["ok"])
+    return [{**x, "tasks": [i if checked[i]["ok"] else next(spare) for i in x["tasks"]], "planned": x["tasks"]}
+            for x in data["sessions"]]
+
+
+def open_sessions():
+    """The open-session test, drawn from its locked task list and the validation."""
     shade = {"django": "#cfe2fa", "sympy": "#fbdcc0", "scikit-learn": "#dfe2e7", "matplotlib": "#d9ecd9",
              "astropy": "#e6dcf3", "pytest": "#f7e9b8"}
     out = [text(40, 40, "The next test: six open sessions of five unseen tasks, each run in both arms", 24, weight=700),
            text(40, 68, "One Claude Code process per row, with /clear between tasks. The start-up charge is paid once",
                 16, QUIET), text(1160, 104, "Runs first", 15, QUIET, anchor="end")]
-    for n, session in enumerate(data["sessions"]):
+    for n, session in enumerate(cohort()):
         y = 116 + 56 * n
         out += [text(40, y + 28, f"Session {session['session']}", 16, weight=600), rect(136, y, 72, 44, GREY, None, 6),
                 text(172, y + 28, "start-up", 14, WHITE, 600, "middle")]
         for i, task in enumerate(session["tasks"]):
             repo, number = task.split("__")[1].rsplit("-", 1)
             x = 220 + 164 * i
-            out += [rect(x, y, 152, 44, shade[repo], None, 6),
+            out += [rect(x, y, 152, 44, shade[repo], None if task in session["planned"] else GREY, 6),
                     text(x + 76, y + 19, repo, 14, weight=600, anchor="middle"),
                     text(x + 76, y + 36, number, 13.5, "#3d3d3d", anchor="middle")]
         out.append(text(1160, y + 28, "Opus alone" if session["first_arm"] == "control" else "Opus + Reckon", 14.5,
@@ -341,8 +349,10 @@ def open_sessions():
             text(40, y + 36, "Passes at a net saving of 50% or more (p < 0.01), with at most one task fewer solved. "
                              "A saving under 20% falsifies the hypothesis.", 16),
             text(40, y + 62, "Six security-sensitive tasks follow, which Opus should keep. No model has been called "
-                             "for this test yet.", 16, QUIET)]
-    return svg(y + 82, *out)
+                             "for this test yet.", 16, QUIET),
+            text(40, y + 88, "A grey outline marks a reserve that replaced a task whose environment or tests failed a "
+                             "free check.", 16, QUIET)]
+    return svg(y + 108, *out)
 
 
 PLATES = {

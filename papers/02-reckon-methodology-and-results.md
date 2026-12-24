@@ -183,10 +183,12 @@ The breaker tests came first, on December 21. The spread result was exploratory 
 The hashes below cover each protocol with its amendments, and its code lock. They are also in [`protocols.sha256`](protocols.sha256), so `shasum -a 256 -c papers/protocols.sha256` checks them all from the repository's root.
 
 ```text
-ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc  evals/open_session_protocol.md
+c3aed15beb4461534d5b35d31401a1742241d8941f5a65f759bd2572d30fdbe4  evals/open_session_protocol.md
 511dfe82d7d4e385348874f4d4bdca0309441224bdfc26492a3355bcdb1b5484  evals/registrations/2026-12-23_open_session_tasks.json
 cf336a9269db9348b6edd596afcf276f23d79abf6722bd8c1eacdaf6adb46c93  evals/registrations/2026-12-23_open_session_lock.json
 2144f47c025a971a5251af7eccab4644bb2e38e454afc16b01e9136c985a6db5  evals/registrations/2026-12-23_open_session_runner_lock.json
+4822ed446cd25ca6050c0d0566ce91da824f8821c781699b8d7191dbb21b4de5  evals/registrations/2026-12-24_open_session_runner_lock.json
+ac32003ff33b55a1db0f1c383082e977b48087a3bb58905f3409aad58f5aa73e  evals/results/open_session_validation_2026-12-24.json
 1d393a64a34f5864e2259f005aa6d3dbecaf50bb91aba7e67201e3665ff69607  evals/registrations/2026-12-21_recovery_protocol.md
 12950c942ce3d5831965758217ba507fc552d215bcad85b33e6a05e0a3f01d37  evals/registrations/2026-12-21_red_stop.md
 b48ae30940590e8fd09eb7f985ebd96fb1fac66cdbdc7679078c69370b946ede  evals/registrations/2026-12-22_stretcher_protocol.md
@@ -211,17 +213,18 @@ The lock for the budget-gate test no longer matches the code. Its scoring was ch
 
 ![Six rows, one per open session, each with one start-up charge and five named tasks from six repositories.](figures/fig8-open-session-design.png)
 
-**Figure 5.** The open-session test, drawn from its locked task list.
+**Figure 5.** The open-session test, drawn from its locked task list and the validation of December 24, 2026.
 
-**Its addenda.** The protocol was locked in commit [`1ad51bd`](https://github.com/SidScott1410/reckon-mcp/commit/1ad51bd). Two addenda of December 23, 2026, both written before any model was called, were then appended. The text above each is unchanged and keeps its hash.
+**Its addenda.** The protocol was locked in commit [`1ad51bd`](https://github.com/SidScott1410/reckon-mcp/commit/1ad51bd). Two addenda of December 23, 2026 and one of December 24, all written before any model was called, were then appended. The text above each is unchanged and keeps its hash.
 
 ```text
 as locked, commit 1ad51bd   ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee
 with addendum 1             c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
 with addendum 2             ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc
+with addendum 3             c3aed15beb4461534d5b35d31401a1742241d8941f5a65f759bd2572d30fdbe4
 ```
 
-Neither addendum changes a threshold. The first does six things:
+No addendum changes a threshold. The first does six things:
 
 1. It corrects the worker's score to 29 of 30 tasks. Opus solved the last.
 2. It separates the 8 of 11 runs that repeated some test command from the 1 of 11 that ran a full suite.
@@ -230,13 +233,16 @@ Neither addendum changes a threshold. The first does six things:
 5. It names the 36 tasks and their reserves, and locks the code of v0.7.0.
 6. It replaces raw transcripts with sanitized ones.
 
-The second locks the script that runs the test, [`evals/open_session.py`](../evals/open_session.py):
+The second locks the script that runs the test, [`evals/open_session.py`](../evals/open_session.py). The third locks its current version and the validation:
 
 ```text
-c203500157409cfad79036d44129a8d72541d424c8e0b0203922833c27596b09  evals/open_session.py
+be6145771ea034ff57449291dcfefe49b34f438176dd75d48c6ea6b81f7d2908  evals/open_session.py
+ac32003ff33b55a1db0f1c383082e977b48087a3bb58905f3409aad58f5aa73e  evals/results/open_session_validation_2026-12-24.json
 ```
 
-Every model call in the test goes through `reckon-proxy`, which holds the $35.00 cap and is also the meter, so each task's cost includes its workers. The script was rehearsed on toy tasks with the real Claude Code and the real proxy against a fake API, without calling a model. It won't start a paid session until the tasks have been validated and a further addendum names the hash of that validation.
+Every model call in the test goes through `reckon-proxy`, which holds the $35.00 cap and is also the meter, so each task's cost includes its workers. The script was rehearsed on toy tasks with the real Claude Code and the real proxy against a fake API, without calling a model. It won't start a paid session unless the protocol names the hash of the validation.
+
+That validation was run on December 24, 2026, with the reference fixes and no model. Of the 30 tasks, 24 passed: their named tests fail before the fix and pass after it, and their other listed tests pass both times. The other 6 are replaced by the next reserves that passed, as the first addendum requires. All 6 boundary tasks build. The check also exposed a weakness in our grader for Django, which could read a failure inside a subtest as a pass. That is fixed. The 81 Django patches still saved from earlier runs, over 35 tasks, were graded again, and none has a failing test.
 
 ### 3.3 The live runs
 

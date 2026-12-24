@@ -1,0 +1,22 @@
+{
+ "files": {
+  "evals/open_session.py": "be6145771ea034ff57449291dcfefe49b34f438176dd75d48c6ea6b81f7d2908",
+  "evals/delegation_probe.py": "8d8f6e673f955be09550966fd30d60a84ff1d34e23719211c24613306c971f0d",
+  "evals/stretcher_ab.py": "34095d3afcad22def744252833b6d8709812f74743e120d31bc48fa48fad9eb3",
+  "evals/swe_gate.py": "97be5d893ffcdca0d23143ddea53a2227eadc1f948e076faf52ce8d9f3b666ad",
+  "evals/plateau_miner.py": "3cbd2c94c7a009cd9ded0143bf949063c038a3881d6c93b3f02a55e058644989",
+  "evals/open_session_pool.py": "2aac8b807a05a370fb3a18db818f52c40de0a5988ae9f7d94efd428e422b69dc",
+  "evals/registrations/2026-12-23_open_session_tasks.json": "511dfe82d7d4e385348874f4d4bdca0309441224bdfc26492a3355bcdb1b5484",
+  "evals/registrations/2026-12-23_open_session_lock.json": "cf336a9269db9348b6edd596afcf276f23d79abf6722bd8c1eacdaf6adb46c93"
+ },
+ "reckon_proxy": {
+  "version": "0.5.0",
+  "source": "2326f3d8cef70bfc07dca75d923f178b5c38adaaf4325d0897bf169f81fce9bf"
+ },
+ "limits_per_task": {
+  "turns": 100,
+  "usd": 3.0,
+  "wall_s": 3600
+ },
+ "budget_usd": 35.0
+}
