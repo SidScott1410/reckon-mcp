@@ -132,6 +132,14 @@ The experiments marked *registered* in section 4.2 followed one discipline. The 
 
 The breaker tests came first, on December 21. The spread result was exploratory in a first test and was then stated as the hypothesis of a second. No registration was filed for it.
 
+**The next registration** is already public: [`evals/open_session_protocol.md`](../evals/open_session_protocol.md), committed on December 23, 2026 in [`1ad51bd`](https://github.com/SidScott1410/reckon-mcp/commit/1ad51bd13470fc3bd7b6548017e9095eaff5c51e), before any paid run of it.
+
+```text
+SHA-256  ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee
+```
+
+It tests delegation inside sessions that are already open, on 30 unseen SWE-bench Verified tasks and 6 that Opus should keep. Its primary threshold is a net saving of at least 50% (p < 0.01) while solving at most one task fewer than Opus alone. A saving under 20% falsifies the hypothesis. The file fixes the design and the thresholds. The task list and the code lock aren't in it, and by the practice above both are due before the first paid run. No result in this paper comes from it. To check that the text hasn't changed since, run `shasum -a 256 evals/open_session_protocol.md`.
+
 ### 4.2 The live runs
 
 | Experiment | Runs | Models | Protocol | Cost |
@@ -324,7 +332,7 @@ Timings depend on the machine. The counts don't.
 
 ## 9. Conclusion
 
-The two tiers do different jobs, and the evidence for each has a different shape. In the loop, information makes agents cheaper: about half the cost where the right rules exist, and a much shorter tail where loops occur. On the wire, limits hold exactly, by construction and under contention. The most consequential measurement concerns supervision itself. Once workers cost cents, the supervisor is the bill. The next steps are live, registered tests of the one-sentence handover and the reachability gate. The [companion paper](01-the-oversight-tax-positioning.md#6-falsifiable-commitments) gives their thresholds and a date.
+The two tiers do different jobs, and the evidence for each has a different shape. In the loop, information makes agents cheaper: about half the cost where the right rules exist, and a much shorter tail where loops occur. On the wire, limits hold exactly, by construction and under contention. The most consequential measurement concerns supervision itself. Once workers cost cents, the supervisor is the bill. The next steps are live, registered tests of the one-sentence handover and the reachability gate. The [companion paper](01-the-oversight-tax-positioning.md#6-falsifiable-commitments) gives their thresholds and a date, and the [open-session protocol](../evals/open_session_protocol.md) (section 4.1) registers the handover test.
 
 ## References
 
