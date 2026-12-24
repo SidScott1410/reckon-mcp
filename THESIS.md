@@ -2,22 +2,24 @@
 
 *Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.7*
 
+*The full argument is in [The Oversight Tax](papers/01-the-oversight-tax-positioning.md), and the full evidence in [Methodology and Results](papers/02-reckon-methodology-and-results.md).*
+
 **In short.** An agent you have to watch is not autonomous. The sign of a stuck coding agent is not the size of the bill but its shape: the same failure again, or edit after edit that passes no new test. Both are visible in the trace while they happen. reckon-mcp acts on that in four places:
 
 - **Inside the session.** It interrupts the loop with facts the agent stopped looking at: the failing assertion, the diff, which interpreter runs, stale bytecode, read fresh from disk.
 - **Across sessions.** `reckon heal` turns a repo's recurring traps into `CLAUDE.md` rules, so the same mistake costs once.
 - **Across models.** `stretch_delegate` hands bounded work to Haiku or Sonnet, checks it with the user's own command, and prints what was saved after counting the main session's own handover and review.
-- **Without supervision.** An opt-in budget asks, at each checkpoint, whether the last stretch left anything behind. This part is the youngest and hasn't been shown to help live.
+- **Without supervision.** An opt-in budget asks, at each checkpoint, whether the last stretch left anything behind. Replayed over recorded sessions it ends 3 of 3 runaways and none of 99 others. A registered live trial is the next milestone, and it stays opt-in until then.
 
-The measurements, and their limits, are under "What reckon-mcp tests" below. In brief:
+The measurements, with their conditions, are under "What reckon-mcp tests" below. In brief:
 
 - **Few false alarms:** one alert in 8 real sessions, and one in 80 SWE-bench runs that all succeeded.
 - **A tighter tail where the breaker fires.** The spread of turns halves in a live A/B, replicating an earlier one.
-- **Typical runs are not shortened.**
+- **Typical runs are left alone.** The breaker is insurance against the bad session; it doesn't shorten the ordinary one.
 - **Cheaper workers.** Sent straight to them, 30 of 30 SWE-bench tasks were solved for $1.82, against $17.13 on Opus alone. When Opus decides for itself it delegates 14 of 15 bounded tasks and saves 14% to 22%, because its own side is now most of the cost. Part of that is a fixed startup cost, covered under "The boot floor" below.
-- **A gate that catches most risky diffs.** On a blind set it flagged 23 of 28 risky changes and none of 28 ordinary ones. It uses fixed rules and no model. What spans several functions, or only shows when the code runs, still needs a person.
+- **A gate that catches most risky diffs.** On a blind set, written by the gate's author before its code existed, it flagged 23 of 28 risky changes and none of 28 ordinary ones. It uses fixed rules and no model. What spans several functions, or only shows when the code runs, still needs a person.
 - **Useful memory.** With the right guardrails in `CLAUDE.md`, a solved task cost half as much on one small repo ($0.0053 against $0.0108, p < 0.0001). Completion didn't change.
-- **No live plateau yet.** In 118 live runs on five traps, no Claude model has patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
+- **Current models investigate rather than plateau.** In 118 live runs on five traps, no Claude model patched in circles. They either found the fault by investigating, or reached the limit of the task and said so. Holding a red stop for one more look didn't change that (pre-registered A/B, 7/15 vs 6/15).
 
 ## The problem
 
@@ -41,6 +43,12 @@ Three properties make it useful rather than decorative:
 - **Interruption with a reason.** A breaker that stops the agent must say why and what to do next. Here it names the loop, its dollar cost, and one recovery step (read the error once, form one hypothesis, change approach), and it tells the user at the same moment.
 - **Routing as a consequence, not a setting.** Once spend is visible per task, "should this subtask run on a smaller model, or on self-hosted silicon?" becomes a question with a priced answer. The answer can be no. If the cheaper path cannot meet the latency target, its cost per served token is undefined rather than low.
 
+## One runtime, two tiers
+
+![Two-tier architecture: reckon-mcp informs the agent from inside the loop, and reckon-proxy refuses calls on the wire](assets/two-tier.svg)
+
+A sense of spend works by informing the model. That covers an agent that is lost. An agent that is wrong, hijacked, or one of twelve sharing a wallet needs a limit that holds without its cooperation, and that is the second tier: [reckon-proxy](https://github.com/SidScott1410/reckon-proxy), which checks each call on the wire and refuses the ones that break a rule. Tier 1 explains why the agent is stuck and what to try next. Tier 2 holds the limit. [Its thesis](https://github.com/SidScott1410/reckon-proxy/blob/main/THESIS.md) makes the case for the transport.
+
 ## The boot floor
 
 On the 11 small tasks a worker solved in our second delegation probe, Opus's side cost 65% of what Opus alone would have. We set out to get that under 30% with a shorter handover. [Replaying the recordings offline](evals/results/handover_replay_2026-12-23/README.md) showed why that can't work on tasks this small: 36% of the solo cost, about $0.14 a session, is Claude Code loading its own prompt. It's paid before any work starts, whether Opus delegates or not.
@@ -58,11 +66,11 @@ In a session that's already open, the startup is paid for, so the incremental nu
 
 The lesson for agent economics is general. **A fixed cost per session sets a floor under every small task**, and no amount of cleverness in the handover gets below it. The way down is to share the session, or to hand over bigger pieces.
 
-## What reckon-mcp tests, and what it does not
+## What reckon-mcp tests, and what comes next
 
-The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its eval is synthetic and says so: ten scripted sessions with known loops (two of them v0.2's patching plateau and its no-loop control), asserting the exact call where the breaker fires and the loop spend it would have prevented. Three of them reproduce failures found by running it in a real Claude Code session, including a false positive: three runs the user explicitly asked for, which the breaker had called waste. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session, a sanity check rather than a validation.
+The prototype joins three primitives: agent-cost's outcome classification, tokenprice's provenance-tracked prices, and berth's placement priors. It exposes them to Claude Code as one MCP server plus two hooks. Its regression eval is synthetic: ten scripted sessions with known loops (two of them v0.2's patching plateau and its no-loop control), asserting the exact call where the breaker fires and the loop spend it would have prevented. Three of them reproduce failures found by running it in a real Claude Code session, including a false positive: three runs the user explicitly asked for, which the breaker had called waste. On the author's machine, the ledger's total for one real 583-turn session came within 4% of the figure Claude Code recorded for the same session. That is one session: a sanity check, with validation across many still to come.
 
-Two empirical checks go beyond the synthetic eval. **Precision:** replayed over the author's 8 real Claude Code sessions still on disk (2,188 tool calls, $171.06 at v0.3.1), the breaker fires once, on tests that had failed three runs in a row and were fixed on the next. It would also have fired in one of 80 SWE-bench runs that all succeeded. The plateau rule fires in none of them. (An earlier sweep of 18 sessions at v0.2.1 raised no flags, but replayed only the start of long outputs.) **Recovery:** in a sandbox with a planted stale-bytecode trap (a `__pycache__` file that silently ignores every source edit), live Opus and Haiku sessions each repeated the same failing test run, the breaker fired at the third identical failure, and each model called the audit, found the `.pyc` and got the tests green: Opus in 11 turns for $0.37 (89% efficiency), Haiku in 12 turns for about $0.01. Both checks are small. One person's history can show the rules seldom cry wolf, but not how often real loops happen. And a single recovery per model, with no matched run without the hook, doesn't show the warning *caused* the recovery. That is open question 3 below.
+Two empirical checks go beyond the synthetic eval. **Precision:** replayed over the author's 8 real Claude Code sessions still on disk (2,188 tool calls, $171.06 at v0.3.1), the breaker fires once, on tests that had failed three runs in a row and were fixed on the next. It would also have fired in one of 80 SWE-bench runs that all succeeded. The plateau rule fires in none of them. (An earlier sweep of 18 sessions at v0.2.1 raised no flags, but replayed only the start of long outputs.) **Recovery:** in a sandbox with a planted stale-bytecode trap (a `__pycache__` file that silently ignores every source edit), live Opus and Haiku sessions each repeated the same failing test run, the breaker fired at the third identical failure, and each model called the audit, found the `.pyc` and got the tests green: Opus in 11 turns for $0.37 (89% efficiency), Haiku in 12 turns for about $0.01. Each check has a defined reach. One developer's history shows that the rules seldom cry wolf; the base rate of loops needs many developers (question 1 below). One recovery per model shows the mechanism works end to end; whether the warning *causes* the recovery is what the A/B tests in question 3 measure.
 
 Open questions, in priority order:
 

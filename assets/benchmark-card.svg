@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-label="reckon-mcp v0.7.0 benchmark card. Bounded delegation: 89.4% lower cost, 30 of 30 solved. 30 SWE-bench Verified tasks, sent straight to the workers. Opus alone: 30 of 30 too. Repo memory: reckon heal: −51.5% cost per solved task. p &lt; 0.0001. 30 Haiku sessions on one small repo; 15 of 15 solved in both arms. Security gate: 23/28 risky changes caught. 0 of 28 false alarms. A blind set, scored once. The gate uses fixed rules, no model. Reachability gate: 3/3 runaway sessions ended. Recorded runs, replayed offline. 0 of 74 productive and 0 of 25 holdout ones ended." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>reckon-mcp v0.7.0 benchmark card. Bounded delegation: 89.4% lower cost, 30 of 30 solved. 30 SWE-bench Verified tasks, sent straight to the workers. Opus alone: 30 of 30 too. Repo memory: reckon heal: −51.5% cost per solved task. p &lt; 0.0001. 30 Haiku sessions on one small repo; 15 of 15 solved in both arms. Security gate: 23/28 risky changes caught. 0 of 28 false alarms. A blind set, scored once. The gate uses fixed rules, no model. Reachability gate: 3/3 runaway sessions ended. Recorded runs, replayed offline. 0 of 74 productive and 0 of 25 holdout ones ended.</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#338ced"/></marker></defs>
+<rect x="0" y="0" width="1200" height="600" rx="18" fill="#191919"/>
+<text x="40" y="68" font-size="38" fill="#efefef" font-weight="700" text-anchor="start">reckon-mcp</text>
+<rect x="268" y="40" width="86" height="34" rx="17" fill="#1757ac"/>
+<text x="311" y="63" font-size="18" fill="#efefef" font-weight="600" text-anchor="middle">v0.7.0</text>
+<text x="40" y="106" font-size="22" fill="#b4b4b4" font-weight="400" text-anchor="start">Economic proprioception for autonomous coding agents</text>
+<rect x="910" y="50" width="14" height="14" rx="3" fill="#6b6b6b"/>
+<text x="932" y="63" font-size="17" fill="#b4b4b4" font-weight="400" text-anchor="start">Before</text>
+<rect x="1004" y="50" width="14" height="14" rx="3" fill="#338ced"/>
+<text x="1026" y="63" font-size="17" fill="#b4b4b4" font-weight="400" text-anchor="start">With reckon-mcp</text>
+<rect x="40" y="140" width="268" height="400" rx="14" fill="#212121" stroke="#3a3a3a"/>
+<text x="60" y="176" font-size="18" fill="#b4b4b4" font-weight="600" text-anchor="start">Bounded delegation</text>
+<text x="60" y="244" font-size="58" fill="#efefef" font-weight="700" text-anchor="start">89.4%</text>
+<text x="60" y="276" font-size="17" fill="#efefef" font-weight="400" text-anchor="start">lower cost, 30 of 30 solved</text>
+<text x="60" y="318" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Opus alone</text>
+<text x="288" y="318" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">$17.13</text>
+<path d="M60 327h224.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-224.0z" fill="#6b6b6b"/>
+<text x="60" y="372" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Stretcher</text>
+<text x="288" y="372" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">$1.82</text>
+<path d="M60 381h20.2a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-20.2z" fill="#338ced"/>
+<path d="M60 440L288 440" stroke="#3a3a3a" stroke-width="1" />
+<text x="60" y="468" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">30 SWE-bench Verified tasks,</text>
+<text x="60" y="491" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">sent straight to the workers.</text>
+<text x="60" y="514" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Opus alone: 30 of 30 too.</text>
+<rect x="324" y="140" width="268" height="400" rx="14" fill="#212121" stroke="#3a3a3a"/>
+<text x="344" y="176" font-size="18" fill="#b4b4b4" font-weight="600" text-anchor="start">Repo memory: reckon heal</text>
+<text x="344" y="244" font-size="58" fill="#efefef" font-weight="700" text-anchor="start">−51.5%</text>
+<text x="344" y="276" font-size="17" fill="#efefef" font-weight="400" text-anchor="start">cost per solved task</text>
+<text x="344" y="318" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">No guardrails</text>
+<text x="572" y="318" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">$0.0108</text>
+<path d="M344 327h224.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-224.0z" fill="#6b6b6b"/>
+<text x="344" y="372" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Healed CLAUDE.md</text>
+<text x="572" y="372" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">$0.0053</text>
+<path d="M344 381h107.9a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-107.9z" fill="#338ced"/>
+<path d="M344 440L572 440" stroke="#3a3a3a" stroke-width="1" />
+<text x="344" y="468" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">p &lt; 0.0001. 30 Haiku sessions</text>
+<text x="344" y="491" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">on one small repo; 15 of 15</text>
+<text x="344" y="514" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">solved in both arms.</text>
+<rect x="608" y="140" width="268" height="400" rx="14" fill="#212121" stroke="#3a3a3a"/>
+<text x="628" y="176" font-size="18" fill="#b4b4b4" font-weight="600" text-anchor="start">Security gate</text>
+<text x="628" y="244" font-size="58" fill="#efefef" font-weight="700" text-anchor="start">23/28</text>
+<text x="628" y="276" font-size="17" fill="#efefef" font-weight="400" text-anchor="start">risky changes caught</text>
+<text x="628" y="318" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">v0.5.0, same set</text>
+<text x="856" y="318" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">2 of 28</text>
+<path d="M628 327h12.3a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-12.3z" fill="#6b6b6b"/>
+<text x="628" y="372" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">v0.7.0</text>
+<text x="856" y="372" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">23 of 28</text>
+<path d="M628 381h183.3a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-183.3z" fill="#338ced"/>
+<path d="M628 440L856 440" stroke="#3a3a3a" stroke-width="1" />
+<text x="628" y="468" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">0 of 28 false alarms. A blind</text>
+<text x="628" y="491" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">set, scored once. The gate</text>
+<text x="628" y="514" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">uses fixed rules, no model.</text>
+<rect x="892" y="140" width="268" height="400" rx="14" fill="#212121" stroke="#3a3a3a"/>
+<text x="912" y="176" font-size="18" fill="#b4b4b4" font-weight="600" text-anchor="start">Reachability gate</text>
+<text x="912" y="244" font-size="58" fill="#efefef" font-weight="700" text-anchor="start">3/3</text>
+<text x="912" y="276" font-size="17" fill="#efefef" font-weight="400" text-anchor="start">runaway sessions ended</text>
+<text x="912" y="318" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">v0.6.0, same runs</text>
+<text x="1140" y="318" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">1 of 3</text>
+<path d="M912 327h72.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-72.0z" fill="#6b6b6b"/>
+<text x="912" y="372" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">v0.7.0</text>
+<text x="1140" y="372" font-size="16" fill="#efefef" font-weight="600" text-anchor="end">3 of 3</text>
+<path d="M912 381h224.0a4 4 0 0 1 4 4v6a4 4 0 0 1 -4 4h-224.0z" fill="#338ced"/>
+<path d="M912 440L1140 440" stroke="#3a3a3a" stroke-width="1" />
+<text x="912" y="468" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Recorded runs, replayed</text>
+<text x="912" y="491" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">offline. 0 of 74 productive and</text>
+<text x="912" y="514" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">0 of 25 holdout ones ended.</text>
+<text x="40" y="574" font-size="16" fill="#b4b4b4" font-weight="400" text-anchor="start">Every number is recomputable for $0.00 from files in the repo. Costs are API list prices.</text>
+</svg>

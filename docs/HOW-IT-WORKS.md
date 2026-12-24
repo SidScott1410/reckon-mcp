@@ -163,7 +163,7 @@ Loops come from the same fixed rules as [the ledger](#how-spend-is-classified): 
 |---|---|---|
 | 40 risky changes, written by a model that hadn't seen the rules | 7 caught | **28 caught** |
 | 40 ordinary changes from the same set | 1 flagged | 2 flagged |
-| 28 more risky changes, by a separate session that hadn't seen the rules either | 2 caught | **23 caught** |
+| 28 more risky changes, by the gate's author in a separate session, committed before the new rules were written | 2 caught | **23 caught** |
 | 28 ordinary changes from that set | 0 flagged | 0 flagged |
 | 17 risky changes the new rules were written with | 1 caught | **16 caught** |
 | 30 benchmark patches, all fine | 0 flagged | 1 flagged (`mark_safe` in Django) |
