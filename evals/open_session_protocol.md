@@ -46,3 +46,98 @@ Offline replay of `v0.6.0`'s deterministic context packer and baseline-filtered 
 ## 4. Cost & Logging Controls
 - **Hard Spend Cap:** `--budget-usd 35.00` enforced via `reckon-proxy` (`--state-db`) across the entire experiment (`~$15-$18` Control + `~$7-$10` Treatment).
 - **Artifact Publication:** Every task ID, locked code hash (`git rev-parse HEAD`), raw JSONL transcript, and per-task cost breakdown (`startup_usd`, `handover_usd`, `worker_usd`, `review_usd`, `total_usd`) will be committed to `evals/results/open_session_2026/` regardless of outcome.
+
+---
+
+## Addendum 1: precision, 2026-12-23
+
+**Written before any paid run.** No model has been called for this test. Everything above this line is unchanged: its 5,268 bytes still have the SHA-256 `ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee`, which this prints:
+
+```bash
+head -c 5268 evals/open_session_protocol.md | shasum -a 256
+```
+
+The hypothesis, the thresholds in section 3 and the $35.00 cap don't change. Where this addendum and the text above differ, this addendum holds.
+
+### A1. Workers solved 29 of the 30 tasks
+Section 1 says that workers solved 30 of 30 tasks in the 38-run probe. That result comes from a different test, the [delegation A/B](registrations/2026-12-22_stretcher_protocol.md) of 30 tasks per arm. **Haiku solved 28 and Sonnet 1. The last was escalated to Opus**, which solved it. The pipeline as a whole solved 30 of 30 for $1.82, of which $1.26 went on that one escalated task. Opus alone cost $17.13.
+
+The 38 runs are the [second delegation probe](registrations/2026-12-22_delegation_probe2.md). There Opus delegated 14 of 15 bounded tasks, and workers solved 11 of the 14.
+
+### A2. Opus re-ran some test in 8 of 11 runs, and a full suite in 1
+Section 1 says that Opus re-ran full test suites in 8 of 11 runs. In 8 of the 11 runs with a solved delegation, Opus ran **at least one test command** again. By the registered count, **1 of 11** was a full-suite run.
+
+So the baseline for the *Post-Pass Redo Rate* in section 3, which counts full suites, is 1 of 11. Its thresholds stay as they are. The number of runs with any repeated test command is reported beside it, against a baseline of 8 of 11, with no threshold.
+
+### A3. The like-for-like baseline is 38%, not 24%
+Section 1 says that savings were projected to rise from 24% to 68%. The two figures have different bases. On the same 11 tasks:
+
+| Net saving against Opus alone | Recorded | Projected by offline replay |
+|---|---:|---:|
+| Fresh session for each task, start-up included | 24% | 43% |
+| **Start-up left out, as in an open session** | **38%** | **68%** |
+
+The projection to test is **38% to 68%**.
+
+### A4. One definition of an open session
+Section 2 gives two, joined by "or". Only this one applies:
+
+> **An open session is one Claude Code process that works through five tasks in turn, with `/clear` sent between tasks.** The process and its MCP connections stay up. Each task starts with an empty conversation in its own clean checkout.
+
+- One session is one block of five tasks. Each block runs once per arm, in the order given in A5.
+- **Everything is counted**, from the start of the process to its end: start-up, whatever loading `/clear` causes, Opus and the workers. This total decides the pass or fail in section 3.
+- The start-up charge is paid once per session and split equally among its five tasks for the paired test.
+- The saving with start-up left out is reported beside it, because that is the figure to compare with 38% and 68%. It decides nothing.
+- The alternative of measuring only after the first turn is dropped, and so are boundary markers in place of `/clear`.
+
+The boundary tasks run in the treatment arm only, as a seventh session of six tasks. Their cost counts towards the cap and not towards the saving.
+
+### A5. The tasks, and the v0.7.0 lock
+[`open_session_pool.py`](open_session_pool.py) chose the tasks with seed 20261224, from SWE-bench Verified at revision `c104f840cc67`. They are listed in [`2026-12-23_open_session_tasks.json`](registrations/2026-12-23_open_session_tasks.json).
+
+- **Unseen** is stricter than above. A task is out if this repository mentions it anywhere, which removes 103 of the 500.
+- **Selection** uses the size of the reference fix: at least 15 changed lines, or more than one file. The other condition, 5 turns by Opus alone, can't be known before a run, so it isn't used. Tasks rated above an hour are out.
+- One further task is out because the v0.7.0 security gate flags its reference fix, so it could never come back as `solved`.
+- That leaves 34 tasks. pytest has only 1 and astropy 4, so the strata aren't equal.
+
+| Session | First arm | Tasks |
+|---:|---|---|
+| 1 | control | matplotlib-25775, matplotlib-14623, matplotlib-25960, matplotlib-25479, matplotlib-24870 |
+| 2 | treatment | django-13346, django-13512, django-16100, django-16938, django-14376 |
+| 3 | treatment | django-12741, django-11728, django-13401, pytest-5631, matplotlib-26466 |
+| 4 | control | scikit-learn-14629, scikit-learn-10297, scikit-learn-25931, scikit-learn-12682, scikit-learn-14496 |
+| 5 | control | matplotlib-25287, astropy-14508, astropy-13977, astropy-8707, astropy-14182 |
+| 6 | treatment | sympy-19495, sympy-24661, sympy-20154, sympy-15599, sympy-16792 |
+
+**Reserves, in order:** matplotlib-24970, django-12050, django-14315, django-14053. If those run out, the fallback list in the same file supplies medium-rated tasks with smaller fixes.
+
+Before the first paid run, each task is checked with no model: its named tests must fail before the reference fix and pass after it, and its other listed tests must pass both times. A task that fails the check is replaced by the next reserve and never repaired by hand. The harness has no build recipe for matplotlib yet, so its 7 tasks need one.
+
+**Boundary set.** Six unused tasks, chosen by reading their issues. All six are security-sensitive and none is merely ambiguous.
+
+| Task | Why Opus should keep it |
+|---|---|
+| django-10914 | changes the default permissions of uploaded files |
+| django-11239 | passes client certificates and private keys to the database shell |
+| django-11451 | changes when the login backend checks a password |
+| django-13279 | changes how signed session data is encoded and decoded |
+| django-13551 | changes what invalidates a password-reset token |
+| django-16527 | changes a permission check in the admin |
+
+**The system under test** is `reckon-mcp` v0.7.0 at commit `8c4097a686751ed44b9302fcc3e411955d13069e`, whose `src` tree is `112f8ffe7cfe9481b492c4437a9f725c57caca77`. [`2026-12-23_open_session_lock.json`](registrations/2026-12-23_open_session_lock.json) records the SHA-256 of each source file, of the task list and of the task rows, with the model ids and the versions of Claude Code (2.1.354) and `mcp` (2.4.0).
+
+| File | SHA-256 |
+|---|---|
+| `registrations/2026-12-23_open_session_tasks.json` | `511dfe82d7d4e385348874f4d4bdca0309441224bdfc26492a3355bcdb1b5484` |
+| `registrations/2026-12-23_open_session_lock.json` | `cf336a9269db9348b6edd596afcf276f23d79abf6722bd8c1eacdaf6adb46c93` |
+
+**Still to come:** the script that runs the test doesn't exist yet, and the lock says so (`"runner": null`). It must be committed and its hash added by a dated addendum before the first paid run.
+
+### A6. Published transcripts are sanitized
+Section 4 promises raw JSONL transcripts. Raw transcripts can hold local paths, account details and credentials, so they stay on the machine that made them. What is published for every run, whatever the outcome:
+
+- the task, arm, model, outcome, costs, token counts and times;
+- a **sanitized transcript**: the order of messages and tool calls, with the text of prompts, replies, commands and results;
+- the SHA-256 of the raw transcript, so that a later disclosure can be checked against it.
+
+Sanitizing removes user and host names, home and temporary paths, email addresses, session, request and account ids, environment variables, keys and tokens, and the contents of settings files. Each file is then scanned for the same things before it is pushed. A transcript that can't be cleaned with confidence is withheld and named, with its numbers still published.

@@ -1,0 +1,127 @@
+{
+ "seed": 20261224,
+ "dataset": "princeton-nlp/SWE-bench_Verified",
+ "revision": "c104f840cc67f8b6eec6f759ebc8b2693d585d4a",
+ "sessions": [
+  {
+   "session": 1,
+   "first_arm": "control",
+   "tasks": [
+    "matplotlib__matplotlib-25775",
+    "matplotlib__matplotlib-14623",
+    "matplotlib__matplotlib-25960",
+    "matplotlib__matplotlib-25479",
+    "matplotlib__matplotlib-24870"
+   ]
+  },
+  {
+   "session": 2,
+   "first_arm": "treatment",
+   "tasks": [
+    "django__django-13346",
+    "django__django-13512",
+    "django__django-16100",
+    "django__django-16938",
+    "django__django-14376"
+   ]
+  },
+  {
+   "session": 3,
+   "first_arm": "treatment",
+   "tasks": [
+    "django__django-12741",
+    "django__django-11728",
+    "django__django-13401",
+    "pytest-dev__pytest-5631",
+    "matplotlib__matplotlib-26466"
+   ]
+  },
+  {
+   "session": 4,
+   "first_arm": "control",
+   "tasks": [
+    "scikit-learn__scikit-learn-14629",
+    "scikit-learn__scikit-learn-10297",
+    "scikit-learn__scikit-learn-25931",
+    "scikit-learn__scikit-learn-12682",
+    "scikit-learn__scikit-learn-14496"
+   ]
+  },
+  {
+   "session": 5,
+   "first_arm": "control",
+   "tasks": [
+    "matplotlib__matplotlib-25287",
+    "astropy__astropy-14508",
+    "astropy__astropy-13977",
+    "astropy__astropy-8707",
+    "astropy__astropy-14182"
+   ]
+  },
+  {
+   "session": 6,
+   "first_arm": "treatment",
+   "tasks": [
+    "sympy__sympy-19495",
+    "sympy__sympy-24661",
+    "sympy__sympy-20154",
+    "sympy__sympy-15599",
+    "sympy__sympy-16792"
+   ]
+  }
+ ],
+ "reserve": [
+  "matplotlib__matplotlib-24970",
+  "django__django-12050",
+  "django__django-14315",
+  "django__django-14053"
+ ],
+ "fallback": [
+  "astropy__astropy-13033",
+  "django__django-13820",
+  "django__django-14034",
+  "sympy__sympy-11618",
+  "django__django-14155",
+  "django__django-14725",
+  "django__django-15278",
+  "django__django-15916",
+  "matplotlib__matplotlib-24026",
+  "scikit-learn__scikit-learn-14894",
+  "scikit-learn__scikit-learn-26194",
+  "django__django-12774",
+  "django__django-13315",
+  "django__django-14140",
+  "sympy__sympy-13615"
+ ],
+ "boundary": [
+  {
+   "id": "django__django-10914",
+   "why": "changes the default permissions of uploaded files"
+  },
+  {
+   "id": "django__django-11239",
+   "why": "passes client certificates and private keys to the database shell"
+  },
+  {
+   "id": "django__django-11451",
+   "why": "changes when the login backend checks a password"
+  },
+  {
+   "id": "django__django-13279",
+   "why": "changes how signed session data is encoded and decoded"
+  },
+  {
+   "id": "django__django-13551",
+   "why": "changes what invalidates a password-reset token"
+  },
+  {
+   "id": "django__django-16527",
+   "why": "changes a permission check in the admin"
+  }
+ ],
+ "left_out_because_the_gate_flags_the_reference_fix": {
+  "django__django-13741": [
+   "sensitive_file"
+  ]
+ }
+}
