@@ -2,13 +2,11 @@
 
 **Sidney Scott**, Reckon Research · December 2026 · Position paper · [PDF](01-the-oversight-tax-positioning.pdf)
 
-*Companion paper: [Reckon: Architecture, Pre-Registered Protocols, and Empirical Evaluation of a Two-Tier Agent Economic Runtime](02-reckon-methodology-and-results.md)*
+*Companion paper: [The Meter and the Brake: A Two-Tier Economic Runtime for Autonomous Coding Agents](02-reckon-methodology-and-results.md)*
 
 ## Abstract
 
-**We measure where the money goes when a frontier model supervises cheaper coding agents, and evaluate a two-tier runtime designed to reduce it.** On 11 SWE-bench tasks that a cheaper worker solved, the worker's tokens cost 89% less than the frontier model working alone. The whole system cost only 24% less. The rest went to supervision: the workers cost $0.47, and the model overseeing them cost $2.84. We call this the *Oversight Tax*. It is the machine's side of a burden that Oullier [1] named, under almost the same term, for the *people* who supervise agents.
-
-We argue that cheaper workers alone will not lower the bill of an autonomous agent. Three structural costs stand in the way, and none appears on a price list: a fixed charge for starting each session, friction after the work is done, and progress signals that activity alone can satisfy. Reducing them takes a runtime with two parts. *Self-monitoring* inside the loop tells the agent what it has spent and whether that bought anything. *Hard limits* on the wire hold whether or not the agent agrees. We describe an open-source implementation, answer the strongest objections, and commit to five predictions, each of which can be shown false by June 30, 2027.
+**We measure where the money goes when a frontier model supervises cheaper coding agents, and evaluate a two-tier runtime designed to reduce it.** On 11 SWE-bench tasks that a cheaper worker solved, the worker's tokens cost 89% less than the frontier model working alone. The whole system cost only 24% less. The rest went to supervision: the workers cost $0.47, and the model overseeing them cost $2.84. We call this the *Oversight Tax*. It is the machine's side of a burden that Oullier [1] named, under almost the same term, for the *people* who supervise agents. We argue that cheaper workers alone will not lower the bill of an autonomous agent. Three structural costs stand in the way, and none appears on a price list: a fixed charge for starting each session, friction after the work is done, and progress signals that activity alone can satisfy. Reducing them takes a runtime with two parts. *Self-monitoring* inside the loop tells the agent what it has spent and whether that bought anything. *Hard limits* on the wire hold whether or not the agent agrees. We describe an open-source implementation, answer the strongest objections, and commit to five predictions, each of which can be shown false by June 30, 2027.
 
 **Keywords:** agent economics · delegation · oversight · budget enforcement · coding agents · pre-registration
 
@@ -218,10 +216,11 @@ A position paper that can't be wrong isn't worth much. By **June 30, 2027** we w
 
 ```text
 as locked, commit 1ad51bd   ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee
-with addendum, 2026-12-23   c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
+with addendum 1             c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
+with addendum 2             ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc
 ```
 
-The addendum corrects some background figures, fixes one definition of an open session, and names the tasks and the v0.7.0 code. It changes no threshold, and no model had been called when it was written.
+Both addenda are dated December 23, 2026. The first corrects some background figures, fixes one definition of an open session, and names the tasks and the v0.7.0 code. The second locks the script that runs the test. Neither changes a threshold, and no model had been called when they were written.
 
 The protocol pairs Opus alone with Opus and `reckon-mcp` on 30 unseen SWE-bench Verified tasks, in sessions that are already open, with 6 more tasks that Opus should keep. It passes at a net saving of **at least 50%** (p < 0.01) with at most one task fewer solved. A saving under 20% falsifies it.
 

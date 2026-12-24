@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 REPO = "https://github.com/SidScott1410/reckon-mcp"
 PAPERS = {
     "01-the-oversight-tax-positioning": "The Oversight Tax",
-    "02-reckon-methodology-and-results": "Reckon: Architecture, Protocols and Evaluation",
+    "02-reckon-methodology-and-results": "The Meter and the Brake",
 }
 
 # How wide a picture is set: beside the text, or centred. The rest take the full width.
@@ -246,7 +246,7 @@ h2, .table, .equation, pre { clear: both }
 h2 { font-size: 12pt; margin: 15pt 0 6pt } h3 { font-size: 10pt; margin: 11pt 0 4pt }
 .number { margin-right: 0.9em }
 code { font: 0.83em Menlo, monospace; hyphens: none; overflow-wrap: anywhere }
-pre { font: 6pt/1.45 Menlo, monospace; background: #f5f5f3; padding: 6pt 8pt; margin: 2pt 0 8pt; text-align: left;
+pre { font: 5.7pt/1.45 Menlo, monospace; background: #f5f5f3; padding: 6pt 8pt; margin: 2pt 0 8pt; text-align: left;
   white-space: pre-wrap; overflow-wrap: anywhere; hyphens: none; break-inside: avoid }
 .tag { font: 0.78em Helvetica, Arial, sans-serif; hyphens: none; white-space: nowrap }
 blockquote { margin: 4pt 0.3in 8pt; font-style: italic; break-inside: avoid }

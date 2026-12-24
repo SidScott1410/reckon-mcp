@@ -48,7 +48,7 @@ An agent needs a signal it can use and a limit it can't argue with. reckon-mcp i
 
 Tier 2 is measured on local mocks. [Conditions for tier 1](#the-evidence) and [for tier 2](https://github.com/SidScott1410/reckon-proxy/blob/main/README.md#the-evidence).
 
-**Two papers set out the case and the evidence.** [The Oversight Tax](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/01-the-oversight-tax-positioning.md) measures what it costs to supervise an agent and commits to five dated predictions. [Reckon: Methodology and Results](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.md) specifies both tiers, reports 442 live runs and every replay, and shows how to reproduce the numbers for $0.00.
+**Two papers set out the case and the evidence.** [The Oversight Tax](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/01-the-oversight-tax-positioning.md) measures what it costs to supervise an agent and commits to five dated predictions. [The Meter and the Brake](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.md) specifies both tiers, reports 442 live runs and every replay, and shows how to reproduce the numbers for $0.00.
 
 ## See it work
 
@@ -210,7 +210,7 @@ Items 2 to 4 are research. The results will be published whichever way they fall
 | | |
 |---|---|
 | [The Oversight Tax](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/01-the-oversight-tax-positioning.md) | position paper: the cost of supervising agents, and five predictions dated June 30, 2027 ([PDF](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/01-the-oversight-tax-positioning.pdf)) |
-| [Methodology and Results](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.md) | the formal specification of both tiers, the protocols with their hashes, and every result ([PDF](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.pdf)) |
+| [The Meter and the Brake](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.md) | the formal specification of both tiers, the protocols with their hashes, and every result ([PDF](https://github.com/SidScott1410/reckon-mcp/blob/main/papers/02-reckon-methodology-and-results.pdf)) |
 | [THESIS.md](https://github.com/SidScott1410/reckon-mcp/blob/main/THESIS.md) | why agents need economic proprioception, and the open questions |
 | [How it works](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/HOW-IT-WORKS.md) | every rule, the brief, delegation, pricing and fallbacks |
 | [Evidence](https://github.com/SidScott1410/reckon-mcp/blob/main/docs/EVIDENCE.md) | the breaker's A/B tests, and how to run the evals |

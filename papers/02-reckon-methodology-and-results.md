@@ -1,4 +1,4 @@
-# Reckon: Architecture, Pre-Registered Protocols, and Empirical Evaluation of a Two-Tier Agent Economic Runtime
+# The Meter and the Brake: A Two-Tier Economic Runtime for Autonomous Coding Agents
 
 **Sidney Scott**, Reckon Research · December 2026 · Methods and results · [PDF](02-reckon-methodology-and-results.pdf)
 
@@ -6,9 +6,7 @@
 
 ## Abstract
 
-**We measure where the money goes when a frontier model supervises cheaper coding agents, and evaluate a two-tier runtime designed to reduce it.** `reckon-mcp` works inside a session: it classifies spend by outcome, interrupts loops, learns repository rules, and delegates bounded work to cheaper models under verification. `reckon-proxy` works on the wire: it reserves budget atomically, vaults credentials, and refuses unsafe calls before they are sent.
-
-We specify both tiers and evaluate them over 442 live agent runs, offline replays, a blind security holdout, and concurrency and fuzz tests. Cheaper workers with a frontier backstop solved 30 of 30 SWE-bench Verified tasks for 89.4% less than the frontier model alone. When the frontier model delegated by its own choice, the saving was 14% to 22%, and its oversight cost 6.1 times the workers. Learned repository rules cut the cost of a solved task by 51.5% (p < 0.0001). A circuit breaker more than halved the standard deviation between sessions (p = 0.031 for cost, p = 0.027 for turns). A static security gate caught 23 of 28 risky changes in a blind set and flagged none of 28 ordinary ones. In offline replay, a reachability gate ended 3 of 3 runaway sessions and 0 of 99 productive ones. On the wire, against local mocks, twelve processes racing for $1.00 stopped at $0.994 in each of 20 races.
+**We measure where the money goes when a frontier model supervises cheaper coding agents, and evaluate a two-tier runtime designed to reduce it.** The meter, `reckon-mcp`, works inside a session: it classifies spend by outcome, interrupts loops, learns repository rules, and delegates bounded work to cheaper models under verification. The brake, `reckon-proxy`, works on the wire: it reserves budget atomically, vaults credentials, and refuses unsafe calls before they are sent. We specify both tiers and evaluate them over 442 live agent runs, offline replays, a blind security holdout, and concurrency and fuzz tests. Cheaper workers with a frontier backstop solved 30 of 30 SWE-bench Verified tasks for 89.4% less than the frontier model alone. When the frontier model delegated by its own choice, the saving was 14% to 22%, and its oversight cost 6.1 times the workers. Learned repository rules cut the cost of a solved task by 51.5% (p < 0.0001). A circuit breaker more than halved the standard deviation between sessions (p = 0.031 for cost, p = 0.027 for turns). A static security gate caught 23 of 28 risky changes in a blind set and flagged none of 28 ordinary ones. In offline replay, a reachability gate ended 3 of 3 runaway sessions and 0 of 99 productive ones. On the wire, against local mocks, twelve processes racing for $1.00 stopped at $0.994 in each of 20 races.
 
 **Keywords:** coding agents · delegation · budget enforcement · pre-registration · static analysis · reproducibility
 
@@ -185,9 +183,10 @@ The breaker tests came first, on December 21. The spread result was exploratory 
 The hashes below cover each protocol with its amendments, and its code lock. They are also in [`protocols.sha256`](protocols.sha256), so `shasum -a 256 -c papers/protocols.sha256` checks them all from the repository's root.
 
 ```text
-c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc  evals/open_session_protocol.md
+ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc  evals/open_session_protocol.md
 511dfe82d7d4e385348874f4d4bdca0309441224bdfc26492a3355bcdb1b5484  evals/registrations/2026-12-23_open_session_tasks.json
 cf336a9269db9348b6edd596afcf276f23d79abf6722bd8c1eacdaf6adb46c93  evals/registrations/2026-12-23_open_session_lock.json
+2144f47c025a971a5251af7eccab4644bb2e38e454afc16b01e9136c985a6db5  evals/registrations/2026-12-23_open_session_runner_lock.json
 1d393a64a34f5864e2259f005aa6d3dbecaf50bb91aba7e67201e3665ff69607  evals/registrations/2026-12-21_recovery_protocol.md
 12950c942ce3d5831965758217ba507fc552d215bcad85b33e6a05e0a3f01d37  evals/registrations/2026-12-21_red_stop.md
 b48ae30940590e8fd09eb7f985ebd96fb1fac66cdbdc7679078c69370b946ede  evals/registrations/2026-12-22_stretcher_protocol.md
@@ -214,21 +213,30 @@ The lock for the budget-gate test no longer matches the code. Its scoring was ch
 
 **Figure 5.** The open-session test, drawn from its locked task list.
 
-**Its addendum.** The protocol was locked in commit [`1ad51bd`](https://github.com/SidScott1410/reckon-mcp/commit/1ad51bd). An addendum of December 23, 2026, written before any model was called, was then appended. The text above it is unchanged and keeps its hash.
+**Its addenda.** The protocol was locked in commit [`1ad51bd`](https://github.com/SidScott1410/reckon-mcp/commit/1ad51bd). Two addenda of December 23, 2026, both written before any model was called, were then appended. The text above each is unchanged and keeps its hash.
 
 ```text
 as locked, commit 1ad51bd   ad1987429cd86fa6e0c96938acba089783fa67899a641149bd1ad5aa6ccedfee
-with addendum, 2026-12-23   c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
+with addendum 1             c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc
+with addendum 2             ee8a0b0dd44ae1dc2e8e23056bb3401d56da2aa72b05e39918dd33b2171f57cc
 ```
 
-The addendum changes no threshold. It does six things:
+Neither addendum changes a threshold. The first does six things:
 
 1. It corrects the worker's score to 29 of 30 tasks. Opus solved the last.
 2. It separates the 8 of 11 runs that repeated some test command from the 1 of 11 that ran a full suite.
 3. It gives the recorded baseline for an open session as 38%, not 24%.
 4. It keeps one definition of an open session: one process, five tasks, `/clear` between them, and every dollar counted.
-5. It names the 36 tasks and their reserves, and locks the code of v0.7.0. The script that will run the test isn't written yet, and its hash is due in a further addendum before the first paid run.
+5. It names the 36 tasks and their reserves, and locks the code of v0.7.0.
 6. It replaces raw transcripts with sanitized ones.
+
+The second locks the script that runs the test, [`evals/open_session.py`](../evals/open_session.py):
+
+```text
+c203500157409cfad79036d44129a8d72541d424c8e0b0203922833c27596b09  evals/open_session.py
+```
+
+Every model call in the test goes through `reckon-proxy`, which holds the $35.00 cap and is also the meter, so each task's cost includes its workers. The script was rehearsed on toy tasks with the real Claude Code and the real proxy against a fake API, without calling a model. It won't start a paid session until the tasks have been validated and a further addendum names the hash of that validation.
 
 ### 3.3 The live runs
 

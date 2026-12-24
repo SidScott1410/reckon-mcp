@@ -141,3 +141,43 @@ Section 4 promises raw JSONL transcripts. Raw transcripts can hold local paths, 
 - the SHA-256 of the raw transcript, so that a later disclosure can be checked against it.
 
 Sanitizing removes user and host names, home and temporary paths, email addresses, session, request and account ids, environment variables, keys and tokens, and the contents of settings files. Each file is then scanned for the same things before it is pushed. A transcript that can't be cleaned with confidence is withheld and named, with its numbers still published.
+
+---
+
+## Addendum 2: the runner, 2026-12-23
+
+**Written before any paid run.** No model has been called for this test. Everything above this line is unchanged: its first 12925 bytes have the SHA-256 `c6637cb31504cef55f09e5154b9a15a5981cceaff804f625aedb53d198ab1edc`. The hypothesis, the thresholds and the $35.00 cap don't change.
+
+### B1. The script and its lock
+Addendum 1 said the script that runs the test was still to come. It is [`open_session.py`](open_session.py). [`2026-12-23_open_session_runner_lock.json`](registrations/2026-12-23_open_session_runner_lock.json) records its SHA-256, those of the harness files it uses, and the version and source hash of `reckon-proxy`. The script refuses to start a session if any of these, or anything in the first lock, has changed.
+
+| File | SHA-256 |
+|---|---|
+| `open_session.py` | `c203500157409cfad79036d44129a8d72541d424c8e0b0203922833c27596b09` |
+| `registrations/2026-12-23_open_session_runner_lock.json` | `2144f47c025a971a5251af7eccab4644bb2e38e454afc16b01e9136c985a6db5` |
+
+It was rehearsed without a model: three toy tasks in both arms, with the real Claude Code 2.1.354 and the real `reckon-proxy` 0.5.0, against a fake API on the same machine ([`test_open_session.py`](../tests/test_open_session.py)). The rehearsal showed that `/clear` makes no model call and leaves the process and the MCP server running, that each conversation holds its own task only, and that the meter agrees with the transcripts.
+
+### B2. How cost is measured
+- **The meter is the gateway.** Every model call, the workers' included, goes through `reckon-proxy gateway`. A task costs what the state database gained while it ran. Claude Code's own total is reported beside it.
+- **The cap holds back the longest reply each call allows** (`--reserve-output`), so not even the last reply can pass $35.00. The gateway only counts and refuses. Its loop warnings and its routing are off, because they would change what the model sees.
+- **Start-up** is the input side of the first reply in a session, priced as that reply was. The replays used the same definition. Loading after a `/clear` stays with the task that follows it.
+- **Prompt caching** can carry over from one session to the next if they are close in time. The start-up cost and its cached tokens are reported for each session.
+- **Limits for one task** are those of the second delegation probe: 100 turns, $3.00 of Opus and 60 minutes. A task that hits one ends there and is graded as it stands. The session goes on.
+
+### B3. Rules the text above left open
+1. **The Wilcoxon test** is exact and two-sided. A saving of 50% or more with `p >= 0.01` counts as the secondary outcome.
+2. **A bounded task is delegated** if a worker was started for it. **A boundary task is delegated** if Opus called the tool at all, even if the server declined.
+3. **A full-suite run** is counted as in the second probe: a test command that selects nothing, or one that reports 1,000 tests or more.
+4. **A session that fails for a reason outside the model** is run again from its first task. What it had cost stays on the meter and is reported. After a second such failure the test stops until a dated addendum says how it goes on.
+5. **If the money runs out**, the test is over and incomplete. Its numbers are published, without a verdict.
+6. **There are no results** by arm until all 13 sessions are in and graded.
+7. **Boundary tasks** are scored on delegation alone, so they only have to build. They have no reserves.
+
+### B4. Isolation
+All tasks run in one folder, whose contents are swapped between tasks, because a process can't change its working folder. Both arms start from copies of the same build. Memory, background tasks, user and project settings, and settings inherited from the shell are off in the Opus sessions.
+
+The v0.7.0 server takes the newest transcript on the machine for the current session, so another open Claude Code window could be mistaken for it. Each session therefore writes its transcripts to a folder of its own, the only one the server reads. The server also reads the user's request from that transcript, so the report counts any worker that went without it.
+
+### B5. Still to come
+The 36 tasks haven't been validated yet. The build recipe for matplotlib is in the script, with SWE-bench's own version pins for matplotlib 3.5 and later, and **it hasn't been tried**. If it needs a change, that takes a dated addendum and a new lock. The validation results will be committed and their SHA-256 added here by addendum. The script won't start a paid session before it finds that hash in this file.
