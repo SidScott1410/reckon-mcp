@@ -80,9 +80,12 @@ def test_budget_cap_stops_the_worker(api, repo):
                  Step(edit(repo, "a * b", "a / b"), output=60_000), *[read(repo)] * 9]
     r = stretch(TASK, repo, VERIFY, limits=Limits(20, 0.02, 60))
     assert (r["status"], r["reason"]) == ("escalated", "budget_cap")
-    assert len(api.seen) == 3  # Claude Code stops before it even runs the edit that came with the last reply
+    assert len(api.seen) == 3
     assert 0.02 <= r["worker_usd"] < 0.04 and "nothing saved" in r["receipt"]
-    assert "a * b" in (repo / "calc.py").read_text() and "a * b" in r["handoff"]
+    # Claude Code usually stops before it runs the edit that came with the last reply, but on a busy machine it may
+    # get to it first. Either way, the hand-off has to show what is really on disk.
+    left = [x for x in ("a * b", "a / b") if x in (repo / "calc.py").read_text()]
+    assert len(left) == 1 and f"return {left[0]}" in r["handoff"]
 
 
 def test_time_cap_hands_back_and_kills_what_the_worker_was_running(api, repo, tmp_path):

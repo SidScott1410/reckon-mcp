@@ -1,6 +1,6 @@
 # Why Autonomous Agents Need Economic Proprioception
 
-*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.6*
+*Research PM memo · Sidney Scott, Reckon Research · December 2026 · updated for v0.7*
 
 **In short.** An agent you have to watch is not autonomous. The sign of a stuck coding agent is not the size of the bill but its shape: the same failure again, or edit after edit that passes no new test. Both are visible in the trace while they happen. reckon-mcp acts on that in four places:
 

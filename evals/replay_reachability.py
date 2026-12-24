@@ -9,7 +9,7 @@ autonomy_tasks.py as it was then, which gives the starting files (one of its tas
 swe: Opus alone on SWE-bench. TREES/<instance id> is the repository at the task's base commit with its test patch.
 local: this machine's own longer sessions up to a time, against each repository as it was in git when the session began.
 
-Each session is scored three ways from one transcript: `as run`, the scoring in the live test; `v0.6`, today's
+Each session is scored three ways from one transcript: `as run`, the scoring in the live test; `v0.6`, that release's
 without a project to look at; and `v0.7`, with one. Sessions that ran tests would switch the gate off, so test runs are
 ignored. Prints counts and dollars only, and writes nothing but copies of source trees in WORK_DIR.
 """
